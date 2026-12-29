@@ -1,472 +1,345 @@
-# FungiPhyloGen 🧬🍄
+# FungiPhyloGen
+
 [![DOI](https://zenodo.org/badge/547808488.svg)](https://doi.org/10.5281/zenodo.18097753)
-[![Nextflow](https://img.shields.io/badge/nextflow%20DSL2-%E2%89%A521.10.3-23aa62.svg?labelColor=000000)](https://www.nextflow.io/)
-[![run with conda](http://img.shields.io/badge/run%20with-conda-3EB049?labelColor=000000&logo=anaconda)](https://docs.conda.io/en/latest/)
+[![Nextflow DSL2](https://img.shields.io/badge/Nextflow-DSL2-23aa62.svg)](https://www.nextflow.io/)
+[![Conda](https://img.shields.io/badge/run%20with-Conda-3EB049.svg)](https://docs.conda.io/)
+[![Containers](https://img.shields.io/badge/containers-Docker%20%7C%20Apptainer%20%7C%20Singularity-2496ED.svg)](https://github.com/stanikae/FungiPhyloGen#requirements)
 
-**FungiPhyloGen (FPG)** is a comprehensive, production-grade bioinformatics pipeline designed for genomic epidemiology and phylogenetic analysis of fungal pathogens. It is optimized for *Candida auris*, *Candida parapsilosis*, and *Cryptococcus* species.
+**FungiPhyloGen (FPG) v2.0.0** is a modular [Nextflow](https://www.nextflow.io/) DSL2 workflow for short-read, paired-end fungal whole-genome sequencing (WGS) analysis. It combines read QC, reference-based variant calling, a canonical SNP alignment, phylogenetic reconstruction, targeted antifungal-resistance (AMR) variant screening, optional provisional *Candida auris* clade assignment, and a self-contained offline HTML report.
 
-Built on **Nextflow**, FPG leverages containerized **Conda** environments to ensure reproducibility and portability across different computing platforms (Local Laptop vs. HPC/Slurm).
+The workflow supports configurable haploid SNP-filter profiles for *C. auris*, *C. parapsilosis*, *Cryptococcus* spp., *Wickerhamomyces anomalus*, and other fungi. **Choose the reference assembly, annotation and ploidy explicitly for the organism under study.** The SNP-alignment converter currently requires haploid genotypes; setting `--ploidy 2` does **not** make the complete phylogenetic workflow diploid-compatible.
 
-## 🚀 Key Features
+## Highlights
 
-* **Scalable Parallelization (Scatter-Gather) Architecture:** Uses a scalable BCFtools-based variant calling workflow capable of handling 100+ samples efficiently.
-* **Robust Quality Control:** Automated adapter trimming (TrimGalore) and quality assessment (FastQC, MultiQC).
-* **Scientific Filtering:** Implements a **"Filter Profile"** strategy:
-    * **Hard Filter:** Removes low-depth noise (`DP < 5`) per sample to optimize merging.
-    * **Soft Filter:** Applies complex, organism-specific quality thresholds (e.g., `MQ`, `QUAL`, `FS`) via config profiles.
-* **Phylogenetics:** Generates Maximum Likelihood trees (**IQ-TREE**) and Neighbor-Joining trees (**RapidNJ**) with bootstrap support.
-* **Auditable SNP alignments:** Converts the final multi-sample PASS VCF directly into a canonical SNP alignment, retained-site manifest, alignment QC report, pairwise SNP-distance matrix, and pairwise comparable-site matrix. The converter does not apply additional biological filtering.
-* **Resistance Profiling:** Automated annotation of resistance mutations in key genes (*ERG11*, *FKS1*, *FUR1*) using **SnpEff**.
+- **Read and mapping QC:** FastQC, Trim Galore, MultiQC, BWA-MEM, Picard duplicate marking, and SAMtools mapping/depth metrics. Coverage summaries distinguish **mean depth** from reference breadth at **≥1×, ≥5× and ≥10×**.
+- **Reference repeat masking:** MUMmer self-alignment, BEDTools repeat intervals and masked reference indexing.
+- **Variant calling:** Per-isolate BCFtools calling, preliminary per-sample filtering, cohort `bcftools merge -0`, sample-name normalization, split-multiallelic normalization, AC/AN/AF annotation, and configurable cohort-level PASS filtering.
+- **Canonical SNP alignment:** `scripts/fpg_vcf_to_snp_alignment.py` reconstructs split records at the same genomic position, preserves explicit missing haploid genotypes as `N`, and produces alignment-site QC, raw SNP distances, comparable-site counts and a SHA-256 manifest. It applies **no secondary biological filtering**.
+- **Phylogenetics:** IQ-TREE 2 maximum-likelihood inference (GTR+F+ASC+R4, 1,000 ultrafast bootstrap replicates, reference outgroup), RapidNJ, and independent `snp-dists` outputs.
+- **Targeted AMR:** SnpEff annotation and allele-aware targeted reporting, built-in *C. auris* B8441 V2/V3 gene maps, custom gene lists/maps for other species, and optional evidence catalogues. Reports distinguish catalogued markers, high-impact changes requiring review, and uncatalogued observations.
+- **Provisional *C. auris* clades:** Nearest-control SNP-fraction comparison with control diagnostics, comparable-site checks, singleton-control handling and warnings about cohort allele-frequency filters.
+- **Optional assembly:** SPAdes `--isolate` or `--careful` mode and SeqFu assembly statistics.
+- **Offline report and provenance:** One HTML report with QC, SNP heatmap/nearest neighbors, inline IQ-TREE phylogram, optional AMR and clade sections, and process tool versions. Separate machine-readable manifests capture pipeline version/commit, selected filter, reference checksums and runtime details.
 
-## 🛠️ Installation
+## Requirements
 
-### 1. Prerequisites
-Ensure you have the following installed on your system:
-* [Conda](https://docs.conda.io/en/latest/) (or Mamba/Micromamba for speed)
-* [Git](https://git-scm.com/)
-* [Nextflow](https://www.nextflow.io/) and a Java runtime compatible with the installed Nextflow version
+- Nextflow **≥24.04.0** (development documentation reports testing with Nextflow **26.10.4** using the native DSL2 parser).
+- A compatible Java runtime and Git.
+- One execution backend: Conda (`standard` or `slurm`), Docker (`docker` or `docker_arm64`), or Apptainer/Singularity (`apptainer` or `singularity`).
+- Python **3.10+** to run the standalone unit tests. Pipeline Python tasks use their configured Conda environment or container.
+- Paired-end Illumina-style FASTQ files, a reference FASTA and a **matching GenBank annotation from the same assembly**.
 
-### 2. Clone the repository
+The default Conda environment parent is `~/anaconda3/envs`; the bundled Slurm profile includes a site-specific environment path and `batch` partition. **Review and override these paths/settings for your system.** On Apple Silicon, the repository includes `setup_envs_osx.sh` for Intel-package emulation; `docker_arm64` runs amd64 images under emulation.
 
-For a reproducible installation, clone the release tag. The example uses `v1.2.1` and keeps the checkout directory named `FungiPhyloGen`.
+## Installation
 
 ```bash
-mkdir -p "$HOME/github" &&
-cd "$HOME/github" &&
-git clone --branch v1.2.1 https://github.com/stanikae/FungiPhyloGen.git FungiPhyloGen &&
+git clone https://github.com/stanikae/FungiPhyloGen.git
 cd FungiPhyloGen
+# After the v2.0.0 release tag has been created:
+# git checkout v2.0.0
+nextflow -version
 ```
 
-If `FungiPhyloGen` already exists, use a different parent directory or verify the existing checkout before reusing it. Do not overwrite an existing installation.
-
-### 3. Setup Environments
-FPG uses modular environments. To streamline installation, automated setup scripts are provided for both Linux and macOS. These scripts will automatically build all required Conda environments.
-
-(Note: Environments should ideally be created in a central location for HPC usage, and that path must be referenced in `FungiPhyloGen.config`).
-
-For Linux Users:
-```bash
-# Run the standard automated setup script
-./setup_envs.sh
-```
-
-For macOS Users (Apple Silicon & Intel):
-Because specialized bioinformatics tools require Intel-compiled packages, macOS users must use the OSX-specific script, which automatically handles architecture emulation.
+For local Conda execution, prepare the named environments and set `--condaCacheDir` to their **parent directory**:
 
 ```bash
-# Make the script executable
-chmod +x setup_envs_osx.sh
-
-# Run the OSX automated setup script
-./setup_envs_osx.sh
+bash setup_envs.sh            # Linux
+# or: bash setup_envs_osx.sh  # macOS; consult script's Rosetta requirements
 ```
 
-## ⚙️ Configuration
+For container execution, use the corresponding Nextflow profile. Container image mappings are in `conf/containers.config`; verify registry availability before an offline/HPC deployment. The helper `scripts/pull_containers.sh` can pre-pull Apptainer/Singularity images.
 
-After cloning, open **`FungiPhyloGen.config`** and update the settings for the system that will execute the workflow. You can edit this file or make a site-specific copy. Set `CONFIG` in the launch template to the file you actually edited. Keep the config filename as supplied; pass it explicitly with `-c "$CONFIG"`.
+## Quick start
 
-### 1. Conda paths, tool paths, and Slurm queue
+### 1. Prepare a samplesheet
 
-Run `conda env list` to locate the installed `fpg*` environments. Use the **absolute path to the parent directory** containing those environments, not the path to one individual environment.
-
-- **Local (`standard`):** Set `condaCacheDir` in the top-level `params` block. The `standard` profile uses that path through `params.cacheDir`.
-- **Cluster (`slurm`):** In `profiles { slurm { ... } }`, change **both** `process.queue` to your cluster's Slurm partition and `params.condaCacheDir` to the environment directory visible to compute nodes. The Slurm Conda path overrides the top-level setting. Keep `params.cacheDir = params.condaCacheDir`.
-
-Edit these lines inside the **existing** `slurm` profile; do not replace the rest of the block:
-
-```groovy
-process.queue        = 'your_slurm_partition'
-params.condaCacheDir = '/absolute/path/to/conda/envs'
-params.cacheDir      = params.condaCacheDir
-```
-
-Verify that `PICARD` points to the installed Picard JAR and that `FASTQC_CONF`, `FASTQC_CONTAMINANTS`, and `FASTQC_ADAPTERS` resolve to the installed FastQC configuration directory and files. If the derived paths differ from the installation, update them in the settings used by the selected execution profile. For Slurm runs, the checkout, config, FASTQs, reference files, environments, and work and results directories must be accessible to the compute nodes. Start the Nextflow driver from a location permitted by your cluster.
-
-### 2. Haploid population-SNP filter profiles
-
-FungiPhyloGen applies species-appropriate population-SNP filters to the normalized multi-sample BCF. Select a profile at runtime with:
-
-```bash
---filter_profile <profile>
-```
-
-| Profile | Population AF threshold | Description |
-|---|---:|---|
-| `general` | ≥ 0.25 | Default population-level haploid SNP profile |
-| `cauris` | ≥ 0.25 | Canonical *Candida auris* population-SNP profile |
-| `cauris_small` | ≥ 0.25 | Backward-compatible alias for `cauris` |
-| `cauris_batch` | ≥ 0.25 | Backward-compatible alias for `cauris` |
-| `wanomalus_small` | ≥ 0.75 | Conservative *Wickerhamomyces anomalus* population-SNP profile |
-| `wanomalus_batch` | ≥ 0.85 | Ultra-high-purity *W. anomalus* population-SNP profile |
-| `crypto` | AC ≥ 2 | Recurrent ALT alleles for conservative genomic epidemiology |
-| `crypto_all` | None | Quality-filtered SNPs, including private variants, for exploratory phylogenetics |
-| `crypto_common` | AF ≥ 0.25 | Analyses intentionally restricted to common ALT alleles |
-| `cparapsilosis` | Species-specific | *Candida parapsilosis* profile using its dedicated depth-normalized expression |
-
-For new *C. auris* analyses, use:
-
-```bash
---filter_profile cauris
-```
-
-`cauris_small` and `cauris_batch` are backward-compatible aliases for `cauris`. All three profile names apply the same filtering expression.
-
-#### Population-SNP criteria
-
-The `general` and `cauris` profiles exclude a record when any of the following is true:
-
-```text
-TYPE!="snp"
-MQ<40
-QUAL<30
-FS>60
-MQSBZ<-2.0 or MQSBZ>2.0
-INFO/AF<0.25
-```
-
-The *W. anomalus* profiles use the same core criteria with higher population allele-frequency thresholds:
-
-```text
-wanomalus_small: INFO/AF>=0.75
-wanomalus_batch: INFO/AF>=0.85
-```
-
-These thresholds construct conservative, population-representative SNP sets. They are not intended for analyses that must retain rare, private, or low-frequency variants.
-
-#### Population allele annotations
-
-After normalization, FungiPhyloGen uses `bcftools +fill-tags` to materialize `INFO/AC`, `INFO/AN`, and `INFO/AF`. For haploid datasets, `AF = AC / AN`.
-
-#### QUAL-by-depth change
-
-FungiPhyloGen does not use merged-callset `QUAL/INFO/DP` as a filtering criterion. Samples are called independently and their BCF files are subsequently merged. The merged `QUAL` value is not recomputed as a joint-cohort confidence score, while `INFO/DP` increases with cohort depth; consequently, this ratio is cohort-depth dependent and is not equivalent to GATK QD.
-
-FungiPhyloGen remains strictly BCFtools-based and uses explicit BCFtools annotations for site quality, mapping quality, strand bias, and population allele representation.
-
-#### Missing-genotype filtering
-
-The population-SNP profiles do not apply `F_MISSING`. The workflow uses `bcftools merge -0`, which can represent absent sample records as reference genotypes and therefore does not provide a reliable basis for cohort missingness filtering.
-
-#### Upstream per-sample filtering
-
-The preliminary per-sample filter is:
-
-```text
-TYPE="snp" && QUAL>=20 && INFO/DP>=5
-```
-
-This permissive filter is applied before merging. Final population-SNP selection is performed on the normalized multi-sample callset with the selected profile.
-
-### Cryptococcus analysis profiles
-
-Choose the profile by analysis purpose, not by cohort size. All three profiles apply the same SNP quality criteria: `MQ >= 40`, `QUAL >= 30`, `FS <= 60`, and `MQSBZ` between `-2` and `2` when present. `crypto` requires the same ALT allele in at least two called haploid isolates (`INFO/AC >= 2`). `crypto_all` does not apply an AC or AF threshold. `crypto_common` requires `INFO/AF >= 0.25` in the sampled cohort.
-
-Select the mapping reference separately from the filter profile. Use a FASTA and matching GenBank annotation from the same assembly. The VNB and VNBII audits used H99 (VNI; not a VNB-matched reference). The VGIV audit used IND107 (*Cryptococcus tetragattii*, `GCF_000835755.1`). IND107 is not a universal reference for the *C. gattii* species complex.
-
-For molecular-type investigations, compare query isolates with a labelled panel on a suitable shared reference coordinate system. Use phylogenetic placement and SNP distances together, and assess callable overlap before assigning a type. With sparse calls and `bcftools merge -0`, an absent record can be represented as REF; zero `N` bases does not establish callability. The current audits validate filter behaviour for the tested cohorts, not automated molecular-type assignment or transmission cutoffs. SNP distances from different filters or reference assemblies are not directly interchangeable. Use `--filter_profile crypto` for the recurrent rule previously tested under the interim `cneoformans` and `cgattii` keys.
-
-The deprecated `cneoformans` key remains available for compatibility with the v1.2.0 `AF >= 0.25` behaviour. For new runs, use `crypto_common` to select that rule explicitly.
-
-## 🏃 Usage
-
-### 1. Check the workflow and runtime versions
-
-Run from the environment where Nextflow is installed (for example, Conda `base`). Nextflow activates the task-specific environments during the run.
-
-```bash
-REPO="$HOME/github/FungiPhyloGen"
-RELEASE="v1.2.1"
-(
-  set -e
-  printf 'FungiPhyloGen version: %s\n' "$(cat "$REPO/VERSION")"
-  CHECKOUT=$(git -C "$REPO" rev-parse HEAD)
-  TAGGED=$(git -C "$REPO" rev-parse --verify "refs/tags/${RELEASE}^{commit}")
-  printf 'Checkout commit: %s\nRelease commit:  %s\n' "$CHECKOUT" "$TAGGED"
-  if [ "$(cat "$REPO/VERSION")" != "${RELEASE#v}" ] || [ "$CHECKOUT" != "$TAGGED" ]; then
-    printf 'STOP: checkout does not match %s.\n' "$RELEASE" >&2
-    exit 1
-  fi
-  git -C "$REPO" status --short
-  nextflow -version
-  java -version
-  conda --version
-)
-```
-
-`VERSION` reports the **FungiPhyloGen release**; `nextflow -version` reports the **Nextflow runtime**. The Git comparison verifies the committed revision, not local edits. Review the status output before launch. Local path edits in `FungiPhyloGen.config` are expected if you edited it directly; do not overlook changes to filter rules or workflow code.
-
-### 2. Prepare the inputs
-
-Create a run directory and a `samplesheet.csv` with one row per isolate, unique sample IDs, and absolute paths to both FASTQs. Use this exact header:
+Create `samplesheet.csv` with the **exact** header below, unique sample IDs, and accessible paired-read paths:
 
 ```csv
 sampleID,read1,read2
-Sample_A,/absolute/path/to/Sample_A_R1.fastq.gz,/absolute/path/to/Sample_A_R2.fastq.gz
-Sample_B,/absolute/path/to/Sample_B_R1.fastq.gz,/absolute/path/to/Sample_B_R2.fastq.gz
+Sample_01,/absolute/path/Sample_01_R1.fastq.gz,/absolute/path/Sample_01_R2.fastq.gz
+Sample_02,/absolute/path/Sample_02_R1.fastq.gz,/absolute/path/Sample_02_R2.fastq.gz
 ```
 
-Keep the reference FASTA and GenBank annotation from the **same assembly**. Set their paths explicitly in the launch command. The filter profile does not select a reference.
+`reference` is a reserved sample ID. Keep sample identifiers stable throughout the run. All FASTQs, the reference and annotation must be accessible to the execution nodes.
 
-| Example analysis | Reference pair | `FILTER_PROFILE` |
-|---|---|---|
-| Known *C. auris* Clade I cohort | B8441 FASTA and its matching GenBank annotation | `cauris` |
-| *Cryptococcus* VGIV cohort | IND107 FASTA and its matching GenBank annotation | `crypto` |
-
-For other cohorts, choose the reference and filter independently. See [Cryptococcus analysis profiles](#cryptococcus-analysis-profiles) for reference scope and the `crypto_all` and `crypto_common` alternatives.
-
-### 3. Launch on a local machine or Slurm
-
-Edit the variables at the top, then paste the **entire block**, including the parentheses, into Bash or zsh. Use a separate run directory per dataset. For Slurm, complete the queue and Conda setup above before launching.
+### 2. *Candida auris* with B8441 V3 and optional clade controls
 
 ```bash
-(
-  set -e
-  set -o pipefail
-
-  REPO="$HOME/github/FungiPhyloGen"
-  RUN="/absolute/path/to/run"
-  CONFIG="$REPO/FungiPhyloGen.config"
-  WORK="$RUN/work"
-  OUT="$RUN/results"
-  SHEET="$RUN/samplesheet.csv"
-  REF="$RUN/ref/reference.fna"
-  GBK="$RUN/ref/genomic.gbff"
-
-  EXEC_PROFILE="slurm"
-  FILTER_PROFILE="cauris"
-  PROJECT_NAME="FPG_Run01"
-  RUN_MODE="fresh"
-  RESUME_SESSION=""
-
-  command -v nextflow >/dev/null 2>&1 || {
-    printf 'STOP: Nextflow is not available in this shell.\n' >&2
-    exit 1
-  }
-
-  for FILE in "$REPO/main_fpg.nf" "$REPO/VERSION" "$CONFIG" "$SHEET" "$REF" "$GBK"; do
-    if [ ! -s "$FILE" ]; then
-      printf 'STOP: missing or empty file: %s\n' "$FILE" >&2
-      exit 1
-    fi
-  done
-
-  case "$EXEC_PROFILE" in
-    standard|slurm) ;;
-    *) printf 'STOP: choose standard or slurm.\n' >&2; exit 1 ;;
-  esac
-
-  RESUME_ARGS=()
-  case "$RUN_MODE" in
-    fresh) ;;
-    resume)
-      if [ ! -d "$RUN/.nextflow/cache" ] || [ ! -d "$WORK" ]; then
-        printf 'STOP: resume requires the original Nextflow cache and work directory.\n' >&2
-        exit 1
-      fi
-      RESUME_ARGS=(-resume)
-      if [ -n "$RESUME_SESSION" ]; then
-        RESUME_ARGS+=("$RESUME_SESSION")
-      fi
-      ;;
-    *) printf 'STOP: RUN_MODE must be fresh or resume.\n' >&2; exit 1 ;;
-  esac
-
-  if [ -e "$OUT" ] || [ -L "$OUT" ]; then
-    printf 'STOP: choose a new results directory: %s\n' "$OUT" >&2
-    exit 1
-  fi
-
-  cd "$RUN"
-  CHECK=$(mktemp -d "$RUN/run-logs.XXXXXX")
-  printf 'FungiPhyloGen: %s\nLogs: %s\nResults: %s\n' \
-    "$(cat "$REPO/VERSION")" "$CHECK" "$OUT"
-
-  NXF_SYNTAX_PARSER=v1 nextflow run "$REPO/main_fpg.nf" \
-    -c "$CONFIG" \
-    -profile "$EXEC_PROFILE" \
-    "${RESUME_ARGS[@]}" \
-    -work-dir "$WORK" \
-    --inputDir "$RUN" \
-    --resultsDir "$OUT" \
-    --samplesheet "$SHEET" \
-    --refseq "$REF" \
-    --gbk "$GBK" \
-    --filter_profile "$FILTER_PROFILE" \
-    --prjName "$PROJECT_NAME" \
-    -with-trace "$CHECK/trace.txt" \
-    -with-report "$CHECK/report.html" \
-    2>&1 | tee "$CHECK/run.log"
-)
+nextflow run main.nf \
+  -profile standard \
+  --samplesheet /absolute/path/samplesheet.csv \
+  --refseq /absolute/path/Clade_I_B8441_V3.fna \
+  --gbk /absolute/path/matching_B8441_V3.gbff \
+  --resultsDir /absolute/path/results \
+  --prjName cauris_run \
+  --filter_profile cauris_all \
+  --amr_cauris_ref_version v3 \
+  --cauris_clade_controls /absolute/path/clade_controls.tsv \
+  --iqtree_seed 42
 ```
 
-| Setting | What to use |
-|---|---|
-| `EXEC_PROFILE` | `standard` for local execution or `slurm` for a configured cluster. This determines where tasks run. |
-| `FILTER_PROFILE` | Selects the SNP-filtering rule, independently of the execution profile and reference. |
-| `RUN_MODE` | `fresh` for a new run. For `resume`, reuse the original launch directory, work directory, and input paths. Keep the original settings unless intentionally changing them. |
-| `RESUME_SESSION` | Leave empty to resume the last run. If the launch directory contains multiple runs, use `nextflow log` from that directory to identify the session to resume and set its ID here. |
-| `OUT` | A new published-results directory for this attempt. For a resume, change it to a new name, such as `$RUN/results-resumed`. |
-| `CHECK` | Created automatically. It stores `run.log`, `trace.txt`, and `report.html` separately from published results and the work cache. |
+Use `cauris_all` for exploratory multi-clade typing when retaining quality-passing minority-clade SNPs is important. The `cauris` profile instead requires cohort `INFO/AF ≥ 0.25` and may remove informative minority-clade variants. **The B8441 V3 gene map must match the supplied reference annotation**; choosing the map does not switch reference files. Omit `--cauris_clade_controls` to skip clade assignment.
 
-### 4. Monitor and verify the run
-
-At startup, confirm that the banner shows the expected **FASTA, GenBank annotation, filter profile, and exclusion expression**. In a separate terminal, use the directory printed under `Logs:`:
+### 3. Non-*C. auris* example
 
 ```bash
-tail -f "/path/printed/under/Logs/run.log"
+nextflow run main.nf \
+  -profile standard \
+  --samplesheet /absolute/path/samplesheet.csv \
+  --refseq /absolute/path/cparapsilosis_reference.fna \
+  --gbk /absolute/path/matching_annotation.gbff \
+  --resultsDir /absolute/path/results \
+  --prjName cpara_run \
+  --filter_profile cparapsilosis
 ```
 
-`Ctrl+C` in the monitoring terminal stops `tail`, not Nextflow. If the workflow fails, check `run.log` and the driver log (`.nextflow.log` in the launch directory). `tee` copies output to the terminal and log; `pipefail` preserves a failing Nextflow exit status. When pasting into an interactive shell, the surrounding parentheses keep `set -e` scoped to the launch block. A GNU Screen window started directly with a script can close when that script exits, so open an interactive Screen shell first if you want to retain the prompt after the run.
+For non-*C. auris* profiles, targeted AMR is skipped unless `--amr_gene_list` and/or `--amr_gene_map` is supplied. Clade assignment is specific to *C. auris* profiles and requires control metadata.
 
-Check the trace for completed tasks and, on resumed runs, for tasks marked `CACHED`. Resume does not guarantee that all tasks will be reused. After completion, review the final PASS VCF and the alignment QC and distance outputs described below. Keep the work directory while you still need to resume or access published symlinks.
-
-## 📂 Outputs
-Results are saved in the `results/` folder (or directory specified by `--resultsDir`).
-
-| Directory | Key File | Description |
-| :--- | :--- | :--- |
-| `trimmed/` | `*.fq.gz` | Cleaned FASTQ files. |
-| `variants/` | `final_vcf/final.pass.vcf.gz` | **The Final Output.** High-quality SNPs only. |
-| `snpeff_annotation/` | `snpeff_ann.vcf` | VCF annotated with gene changes (Synonymous/Missense). |
-| `variants/msa/` | `fpg_snp_aln.fa` | Canonical SNP-only alignment used by IQ-TREE, RapidNJ, and SNP-distance analysis. |
-| `variants/msa/` | `fpg_snp_sites.tsv` | Alignment-column provenance, genomic coordinates, reconstructed alternate alleles, source-record counts, and ambiguity counts. |
-| `variants/msa/` | `fpg_snp_alignment_qc.tsv` | Alignment dimensions, source-record totals, reconstructed split positions, and per-taxon ambiguous-base counts. |
-| `variants/msa/` | `fpg_snp_distances.tsv` | Raw pairwise SNP-difference matrix. |
-| `variants/msa/` | `fpg_snp_comparable_sites.tsv` | Pairwise number of comparable A/C/G/T alignment sites used to interpret each SNP distance. |
-| `iqtree_phylogeny/` | `*.treefile` | Maximum Likelihood tree (Newick format). |
-| `snp_distances/snpdists/` | `FungiPhylogen.snpdist.csv` | Pairwise SNP count matrix. |
-| `multiqc/` | `multiqc_report.html` | Aggregate quality report. |
-
-## SNP alignment and distance construction
-
-FungiPhyloGen constructs its canonical downstream SNP alignment directly from `final.pass.vcf.gz`. All biological variant-quality filtering is completed upstream by the `bcftools` processes and the selected filter profile. The alignment converter does not reapply `QUAL`, `MQ`, `FS`, `MQSBZ`, depth, allele-count, allele-frequency, or missingness thresholds.
-
-The converter reconstructs normalized split multiallelic records into one biological genomic position, preserves explicit missing haploid genotypes as `N`, rejects non-haploid or contradictory genotype states, and records every retained column in `fpg_snp_sites.tsv`. Pairwise distances exclude comparisons involving `N`; `fpg_snp_comparable_sites.tsv` reports the denominator for every sample pair.
-
-The same canonical `fpg_snp_aln.fa` is supplied to IQ-TREE and RapidNJ. The generated `fpg_snp_distances.tsv` matrix is validated against `snp-dists` semantics.
-
-
-
-## 🔬 Downstream Analysis: Targeted Mutation Report (*C. auris*)
-
-FungiPhyloGen includes helper scripts to perform targeted analysis of drug resistance genes (e.g., *ERG11*, *FKS1*). This workflow extracts missense variants from specific genes and generates a publication-ready CSV summary.
-
-### 📋 Phase 1: Reference Data (Gene Map)
-
-The analysis relies on a specific set of *Candida auris* Locus Tags. Create a file named `genelist.txt` containing the Locus Tags for the genes you wish to screen.
-
-**Reference Gene Map (Clade I - B8441 Reference):**
-
-| Gene Name | Locus Tag | Function / Description |
-| :--- | :--- | :--- |
-| **ERG11** | `B9J08_03698` | Azole resistance target (Lanosterol 14-alpha-demethylase) |
-| **FKS1** | `B9J08_02922` | Echinocandin resistance target (1,3-beta-glucan synthase) |
-| **FUR1** | `B9J08_01933` | Flucytosine resistance (Uracil phosphoribosyltransferase) |
-| **TAC1b** | `B9J08_04780` | Transcription factor (Azole resistance) |
-| **MRR1** | `B9J08_01918` | Transcription factor (Multi-drug resistance) |
-| **CDR1** | `B9J08_02123` | ABC Transporter (Azole efflux pump) |
-| **ERG3** | `B9J08_01595` | C-5 sterol desaturase |
-| **MEC3** | `B9J08_00960` | DNA damage checkpoint protein |
-| **PEA2** | `B9J08_03606` | Cell polarization protein |
-| **FLO8** | `B9J08_02359` | Transcription factor (Filamentation) |
-| **CIS2** | `B9J08_01093` | Gamma-glutamylcysteine synthetase |
-| **rpsU** | `B9J08_05449` | Ribosomal protein S21 (Control/Housekeeping) |
-
-### 🛠️ Phase 2: Execution
-
-This process uses two scripts located in the `scripts/` directory:
-1. `fpg_targeted_gene_mutations.sh`: Filters the Annotated VCF for missense variants in your target list.
-2. `clean_report_v2.py`: Formats the output into a readable CSV, mapping Locus Tags to Gene Names.
-
-#### Step 1: Create your Gene List
-Create a plain text file listing the Locus Tags you want to check (one per line).
+### 4. Alternative execution profiles
 
 ```bash
-# Example: Create genelist.txt for ERG11, FKS1, rpsU etc - you can use the locus tags from the table above
-nano genelist.txt
+# Docker
+nextflow run main.nf -profile docker --samplesheet samplesheet.csv --refseq ref.fna --gbk ref.gbff
+
+# Apptainer on a configured Slurm cluster
+nextflow run main.nf -profile apptainer,slurm --samplesheet samplesheet.csv --refseq ref.fna --gbk ref.gbff
 ```
 
-#### Step 2: Run the Extraction Script
-This step requires the `fpgCallVariants` environment (or any environment with SnpSift and BCFtools).
+The `slurm` profile enables Conda by default; **check the combined profile configuration** before mixing it with a container profile, and override the Slurm partition and resource settings for your cluster. To resume an interrupted run, launch from the same run directory with the same work cache and add `-resume`. Published intermediate symlinks depend on retained Nextflow work files.
+
+### Reproducible launch and monitoring
+
+Use a separate launch directory for each dataset. This example captures the Nextflow log, trace and execution report while retaining the work directory for `-resume` and published symlinks:
 
 ```bash
-# 1. Start an interactive session (if on HPC)
-srun -J SNPann --pty bash
+REPO="$HOME/github/FungiPhyloGen"
+RUN="/absolute/path/to/run"
+mkdir -p "$RUN/logs"
+cd "$RUN"
+set -o pipefail
+nextflow run "$REPO/main.nf" \
+  -profile standard \
+  -work-dir "$RUN/work" \
+  --samplesheet "$RUN/samplesheet.csv" \
+  --refseq "$RUN/ref/reference.fna" \
+  --gbk "$RUN/ref/matching_annotation.gbff" \
+  --resultsDir "$RUN/results" \
+  --prjName FPG_Run01 \
+  --filter_profile cauris \
+  --iqtree_seed 42 \
+  -with-trace "$RUN/logs/trace.txt" \
+  -with-report "$RUN/logs/nextflow_report.html" \
+  2>&1 | tee "$RUN/logs/run.log"
 ```
+
+For a fresh run, use an unused results directory. For a resumed run, keep the original launch directory and work cache, append `-resume`, and review any changed inputs or settings before assuming tasks will be cached. Monitor with `tail -f "$RUN/logs/run.log"`; inspect `.nextflow.log` if Nextflow fails.
+
+## Analysis configuration
+
+### Main parameters
+
+| Parameter | Default in dev snapshot | Purpose |
+| --- | --- | --- |
+| `--samplesheet` | `launchDir/samplesheet.csv` | Paired-end CSV input; supply explicitly. |
+| `--refseq` | Repository-local B8441 reference path | Reference FASTA; supply explicitly. |
+| `--gbk` | Repository-local B8441 annotation path | Matching GenBank annotation; supply explicitly. |
+| `--resultsDir` | `launchDir/results` | Published output directory. |
+| `--prjName` | `PRJ01` | Project-specific output prefix. |
+| `--condaCacheDir` | `~/anaconda3/envs` | Parent directory of named Conda environments. |
+| `--ploidy` | `1` | Ploidy used for BCFtools calling; downstream canonical alignment is haploid-only. |
+| `--filter_profile` | `general` | Cohort SNP-filter profile. |
+| `--skip_trimming` | `false` | Skip trimming and raw/clean FastQC/MultiQC branch. |
+| `--iqtree_seed` | `null` | Optional IQ-TREE random seed; set explicitly for reproducibility. |
+| `--run_amr` | `true` | Enable targeted AMR when a suitable gene list/map is available. |
+| `--amr_cauris_ref_version` | `v3` | Bundled B8441 map: `v2` or `v3`. |
+| `--amr_gene_list` | `null` | Newline-delimited locus tags or gene names. |
+| `--amr_gene_map` | `null` | Custom tab-separated gene map. |
+| `--amr_catalogue` | `null` | Optional curated variant-level evidence catalogue. |
+| `--amr_effects` | Coding/high-impact effect list | Comma-separated SnpEff effects retained for targeted reporting. |
+| `--cauris_clade_controls` | `null` | Control-to-clade TSV for provisional assignment. |
+| `--run_denovo` | `false` | Run optional SPAdes assembly and SeqFu QC. |
+| `--spades_mode` | `isolate` | `isolate` or `careful`; `meta` is not supported by current workflow validation. |
+| `--spades_only_assembler` | `false` | Pass SPAdes `--only-assembler`. |
+| `--spades_k` | `null` | Optional SPAdes k-mer setting. |
+
+### Filter profiles
+
+All profiles apply base exclusions for non-SNPs, `MQ < 40`, `QUAL < 30`, `FS > 60`, or `MQSBZ` outside `[-2, 2]`, with the additional rules below (see `nextflow.config` for authoritative expressions).
+
+| Profile | Additional exclusion | Interpretation |
+| --- | --- | --- |
+| `general`, `cauris`, `cauris_small`, `cauris_batch` | `INFO/AF < 0.25` | Population-representative SNPs; the three *C. auris* names use the same rule. |
+| `cauris_all` | None | Quality-only *C. auris* SNPs, including lower-frequency alleles. |
+| `cparapsilosis` | `INFO/DP < 10` | *C. parapsilosis* depth requirement. |
+| `wanomalus_small` | `INFO/AF < 0.75` | Conservative *W. anomalus* SNPs. |
+| `wanomalus_batch` | `INFO/AF < 0.85` | Higher-frequency *W. anomalus* SNPs. |
+| `crypto` | `INFO/AC < 2` | Recurrent ALT alleles in haploid cohorts. |
+| `crypto_all` | None | Quality-only *Cryptococcus* SNPs, including private variants. |
+| `crypto_common`, `cneoformans` | `INFO/AF < 0.25` | Common-allele rule; `cneoformans` is a legacy alias. |
+
+Before merging, each sample is filtered to `TYPE="snp" && QUAL>=20 && INFO/DP>=5`. The cohort is normalized and `INFO/AC`, `INFO/AN`, and `INFO/AF` are populated before the selected exclusion filter is applied. The filter profile does **not** select or validate a reference genome.
+
+## Optional input formats
+
+### Clade controls
+
+`--cauris_clade_controls` takes a tab-delimited file with the **exact** header `matrix_id<TAB>clade`. IDs must match taxa in the generated SNP matrix, normally the `sampleID` values from the samplesheet. At least two different clades must be represented.
+
+```tsv
+matrix_id	clade
+Ctrl_I_A	Clade I
+Ctrl_I_B	Clade I
+Ctrl_II_A	Clade II
+Ctrl_III_A	Clade III
+Ctrl_IV_A	Clade IV
+Ctrl_V_A	Clade V
+```
+
+These are illustrative identifiers, **not bundled control sequences**. Supply actual, independently documented control isolates in the same analysis. A clade represented by only one control cannot undergo same-clade leave-one-out checking. Assignment uses nearest-control SNP differences divided by comparable sites; tied, insufficiently comparable or otherwise unsupported samples remain unassigned. Results are **provisional**, not calibrated lineage probabilities or transmission clusters.
+
+### Custom AMR gene map and list
+
+The built-in B8441 V2/V3 files in `assets/amr/` use the following tab-separated fields:
+
+```tsv
+locus_tag	gene_name	drug_class	high_impact_review	description
+GENE_001	ERG11	Azoles	false	Example target gene
+```
+
+The minimum required gene-map columns are `locus_tag` and `gene_name`. A gene list is a plain text file with one locus tag or gene name per line. A custom map/list can be used for other fungal species; gene annotations must correspond to the supplied GenBank assembly.
+
+### Optional AMR catalogue
+
+```tsv
+gene_name	variant	drug_class	evidence_level	interpretation	reference_doi
+ERG11	Y132F	Azoles	Example evidence level	Example interpretation	
+```
+
+The required columns are `gene_name`, `variant`, and `evidence_level`. Values above illustrate **format only**, not curated resistance assertions. Catalogue matching uses the reported amino-acid change or HGVS protein notation. Curate evidence, organism, reference numbering and interpretation before use. Without a catalogue, an observed variant is not automatically a resistance determinant.
+
+## Outputs
+
+Outputs are published under `--resultsDir` (some large intermediate files are symlinks into Nextflow's work directory):
+
+```text
+results/
+├── qc/
+│   ├── raw_fastqc/                 # when trimming/QC enabled
+│   ├── clean_fastqc/               # when trimming/QC enabled
+│   ├── multiqc/{raw,clean}/        # when trimming/QC enabled
+│   └── alignment_coverage/        # sample and cohort coverage TSVs
+├── trimmed/                       # when trimming enabled
+├── reference/{masked,index}/
+├── align/                         # BAMs, indexes and duplicate metrics
+├── variants/
+│   ├── raw_per_sample/
+│   ├── filtered_per_sample/
+│   ├── merged/
+│   ├── reheadered/
+│   ├── normalized/
+│   ├── soft_filtered/
+│   ├── final_vcf/                 # final.pass.vcf.gz and index
+│   └── msa/                       # canonical SNP outputs
+├── phylogeny/{iqtree,rapidnj,snpdists}/
+├── annotation/{snpeff,amr}/
+├── clade_assignment/              # optional
+├── assemblies/                    # optional SPAdes and SeqFu outputs
+├── pipeline_info/                 # versions and run provenance
+└── report/<prjName>_fpg_report.html
+```
+
+**Key deliverables**
+
+| File | Meaning |
+| --- | --- |
+| `variants/msa/fpg_snp_aln.fa` | Canonical SNP-only alignment, including `reference`. |
+| `variants/msa/fpg_snp_sites.tsv` | Coordinates and source records for each alignment column. |
+| `variants/msa/fpg_snp_alignment_qc.tsv` | Alignment dimensions and ambiguous-base counts. |
+| `variants/msa/fpg_snp_distances.tsv` | Raw pairwise SNP differences. |
+| `variants/msa/fpg_snp_comparable_sites.tsv` | Pairwise comparable A/C/G/T sites. |
+| `variants/msa/fpg_snp_manifest.json` | Alignment inputs, outputs, checksums and provenance. |
+| `annotation/amr/<prjName>_amr_mutations.tsv` | Targeted variant annotations and review flags, if enabled. |
+| `annotation/amr/<prjName>_amr_sample_matrix.tsv` | Per-sample variant genotype states, if enabled. |
+| `clade_assignment/<prjName>_cauris_clades.tsv` | Provisional clades and control diagnostics, if enabled. |
+| `pipeline_info/software_versions.yml` | Aggregated process tool versions. |
+| `pipeline_info/tool_versions_manifest.tsv` | Tool versions and runtime backend details. |
+| `pipeline_info/run_provenance.json` | Pipeline/commit, selected filter, ploidy and reference checksums. |
+| `report/<prjName>_fpg_report.html` | Portable offline HTML run summary. |
+
+The HTML report embeds charts and a phylogram without a CDN or external JavaScript dependency. Its heatmap is omitted above 40 taxa to keep the file manageable; the full TSV matrix remains available.
+
+## Interpretation and limitations
+
+1. **`bcftools merge -0` is intentional in v2.0.0.** An absent per-sample variant record is represented as a reference genotype. This does **not** prove that the sample was callable at that position. Review alignment coverage and comparable-site QC; a zero-`N` alignment alone does not establish whole-genome callability. Changing merge semantics is deferred pending validation.
+2. **SNP distances are conditional on reference and filtering.** They are differences across retained SNP columns, not genome-wide callable-base distances. Compare cohorts only when reference, calling and filtering methods are compatible. No automatic transmission threshold is implemented.
+3. **Haploid alignment contract:** Explicit missing genotypes become `N`; unexpected diploid/heterozygous genotypes are rejected by the canonical converter. Diploid calling support should not be interpreted as validated end-to-end diploid phylogenetics.
+4. **Clade calls are provisional:** The nearest-control method requires suitable control representation and comparable sites. It does not exclude clades absent from the panel. Cohort `INFO/AF` filters may obscure minority-clade markers.
+5. **AMR screening is evidence-aware, not phenotypic prediction:** `catalogued_marker` reflects a match to the user-supplied catalogue; high-impact and uncatalogued variants require expert review. Genotypic findings do not replace antifungal susceptibility testing (AST/MIC).
+6. **Provenance scope:** The current run manifest captures key configuration fields, reference SHA-256 checksums, Git commit, tool versions and backends. It is **not** a complete capture of every effective Nextflow parameter or executed shell command; retain launch commands, configuration files, `.nextflow.log` and trace/report files for full reproducibility.
+7. **Short-read scope:** ONT/PacBio input, automatic species identification, and automated outbreak/transmission cluster classification are not implemented.
+
+## Verification
+
+From the repository root:
 
 ```bash
-# 2. Activate the environment
-conda activate fpgCallVariants
+python3 -m unittest discover -s tests -v
+nextflow lint main.nf main_fpg.nf nextflow.config FungiPhyloGen.config conf/modules.config conf/containers.config workflows/fpg.nf modules/*.nf
+python3 scripts/verify_containers.py --config conf/containers.config
 ```
 
-```bash
-# 3. Run the extraction script
-# Usage: bash fpg_targeted_gene_mutations.sh <Input_Ann_VCF> <Gene_List> <Output_VCF> <Output_Raw_CSV>
-bash ~/github/FungiPhyloGen/scripts/fpg_targeted_gene_mutations.sh \
-    results/snpeff_annotation/snpeff_ann.vcf \
-    genelist.txt \
-    results/targeted_output.vcf \
-    results/targeted_raw.csv
-```
+The repository includes tests for SNP reconstruction, missingness and matrices, AMR reporting, clade controls, provenance, offline reporting, and environment/container policies. The v2.0.0 changelog records an 82-sample *C. auris* V2 regression, five-isolate *C. auris* V3 and *C. parapsilosis* tests, and a nine-sample multi-clade *C. auris* test. **These are repository-recorded validations, not tests rerun as part of this README revision.** Before merging, run the suite and Nextflow checks against the final branch and perform an appropriate end-to-end smoke test.
 
-#### Step 3: Generate Final Clean Report
-Run the Python script to map the tags to gene names and produce the final summary.
+See `docs/SPEC.md`, `CHANGELOG.md`, and `validation/` for technical contracts and validation context.
 
-```bash
+## Troubleshooting
 
-conda activate fpgCallVariants
+- **Invalid filter profile:** Select an exact key from `params.filters` in `nextflow.config`. Execution profiles (`standard`, `slurm`, `docker`) and biological filter profiles (`cauris`, `crypto`, etc.) are different settings.
+- **Missing inputs or unexpected sample IDs:** Check the exact samplesheet header, unique IDs, FASTQ paths, and the FASTA/GenBank assembly pairing. For Slurm, paths must be readable on compute nodes.
+- **Conda environment not found:** Confirm that `--condaCacheDir` points to the parent of `fpgAlign`, `fpgCallVariants`, and the other named environments. The development Slurm default is site-specific.
+- **Container or scheduler failure:** Check pinned image availability in `conf/containers.config`, registry/network access, cluster partition (`process.queue`), resource limits and `.nextflow.log`.
+- **No final PASS SNPs:** `FILTERVCF` only emits its final VCF when at least one PASS variant remains. Review per-sample filters and the selected cohort exclusion expression rather than interpreting absent phylogeny output as a successful zero-SNP analysis.
+- **Missing output symlinks:** Some intermediate outputs are published as symlinks to the Nextflow work directory. Do not delete `work/` until needed files have been archived independently.
+- **AMR locus mismatch:** Check that the B8441 V2 or V3 locus map matches the annotation used for SnpEff. The workflow does not convert between locus namespaces.
 
-# Usage: python clean_report_v2.py <Input_Raw_CSV> > <Final_Report.csv>
-python ~/github/FungiPhyloGen/scripts/clean_report_v2.py \
-    results/targeted_raw.csv > results/resistance_report_final.csv
-```
+## Credits and software citations
+
+<img src="https://github.com/Terra-Informatix-Pty-Ltd/Intro-To-Linux/blob/main/Wits-Mycology-Logo_Screenshot%202025-08-10%20115556.png?raw=true" align="right" width="130" alt="Wits Mycology logo">
+<img src="https://github.com/Terra-Informatix-Pty-Ltd/Intro-To-Linux/blob/main/BioInfoX-log.png?raw=true" align="right" width="130" alt="BioinfoX logo">
+
+**FungiPhyloGen** was developed by [Stanford Kwenda](https://www.linkedin.com/in/stanford-kwenda-7bb87530/) with the contributors listed in `CITATION.cff`.
+
+### How to cite FungiPhyloGen
+
+If you use this pipeline in your research, please cite:
+
+> Kwenda, S., Mwamba, T. M., Naicker, S., Maphanga, T. G., Nzimande, S. P., Jallow, S., & Govender, N. P. (2026). *FungiPhyloGen: A Nextflow pipeline for fungal genomic epidemiology* (v2.0.0). Zenodo. https://doi.org/10.5281/zenodo.18097753
+
+The DOI above is the existing repository-linked Zenodo identifier. Confirm the final version-specific record and DOI when publishing v2.0.0.
+
+### Software references
+
+Please also cite the underlying software relevant to your analyses:
+
+- **Nextflow:** Di Tommaso, P., et al. (2017). Nextflow enables reproducible computational workflows. *Nature Biotechnology*.
+- **FastQC:** Andrews, S. (2010). FastQC: A Quality Control Tool for High Throughput Sequence Data.
+- **Trim Galore:** Krueger, F. (2015). Trim Galore.
+- **BWA:** Li, H., & Durbin, R. (2009). Fast and accurate short read alignment with Burrows-Wheeler transform. *Bioinformatics*.
+- **SAMtools and BCFtools:** Danecek, P., et al. (2021). Twelve years of SAMtools and BCFtools. *GigaScience*.
+- **SnpEff:** Cingolani, P., et al. (2012). A program for annotating and predicting the effects of single nucleotide polymorphisms, SnpEff. *Fly*.
+- **snp-dists:** Seemann, T. (2020). snp-dists: Pairwise SNP distance matrix from a FASTA sequence alignment.
+- **IQ-TREE 2:** Minh, B. Q., et al. (2020). IQ-TREE 2: New Models and Efficient Methods for Phylogenetic Inference in the Genomic Era. *Molecular Biology and Evolution*.
+- **RapidNJ:** Simonsen, M., et al. (2011). Rapid neighbour-joining. *WABI*.
+- **MultiQC:** Ewels, P., et al. (2016). MultiQC: summarize analysis results for multiple tools and samples in a single report. *Bioinformatics*.
+- **Picard:** Broad Institute. *Picard Toolkit*. Broad Institute, GitHub repository. https://github.com/broadinstitute/picard (software citation; see also RRID:SCR_006525).
+- **MUMmer:** Kurtz, S., Phillippy, A., Delcher, A. L., et al. (2004). Versatile and open software for comparing large genomes. *Genome Biology*, 5, R12. https://doi.org/10.1186/gb-2004-5-2-r12
+- **BEDTools:** Quinlan, A. R., & Hall, I. M. (2010). BEDTools: a flexible suite of utilities for comparing genomic features. *Bioinformatics*, 26(6), 841–842. https://doi.org/10.1093/bioinformatics/btq033
+- **SPAdes:** Bankevich, A., Nurk, S., Antipov, D., et al. (2012). SPAdes: A New Genome Assembly Algorithm and Its Applications to Single-Cell Sequencing. *Journal of Computational Biology*, 19(5), 455–477. https://doi.org/10.1089/cmb.2012.0021
+- **SeqFu:** Telatin, A., Fariselli, P., & Birolo, G. (2021). SeqFu: A Suite of Utilities for the Robust and Reproducible Manipulation of Sequence Files. *Bioengineering*, 8(5), 59. https://doi.org/10.3390/bioengineering8050059
 
 
-## 🆘 Troubleshooting
+## License
 
-**1. Invalid filter profile**
-
-Use a key from `params.filters` in `FungiPhyloGen.config`, such as `cauris` or `crypto`. The filter profile is separate from the `standard` or `slurm` execution profile.
-
-**2. A file argument is null or an input cannot be found**
-
-Check the CSV header (`sampleID,read1,read2`), remove empty rows, and confirm the FASTQs and reference pair are readable. For Slurm, verify the paths are visible to compute nodes, not just the login node.
-
-**3. Picard JAR or FastQC support files cannot be found**
-
-Check `PICARD` and the `FASTQC_*` settings in the selected execution profile. For Slurm, confirm that `params.condaCacheDir` points to the correct environment directory and that the derived file paths match the installation.
-
-**4. Configuration did not load or Slurm jobs fail to submit**
-
-Pass the edited `FungiPhyloGen.config` (or its site-specific copy) with `-c "$CONFIG"`. Verify the config path in the startup banner. For Slurm, check that `process.queue` names a partition you can submit to and review the driver log for the scheduler error.
-
-## 👥 Credits & Citations
-
-<img src="https://github.com/Terra-Informatix-Pty-Ltd/Intro-To-Linux/blob/main/Wits-Mycology-Logo_Screenshot%202025-08-10%20115556.png?raw=true" align="right" width="150">
-<img src="https://github.com/Terra-Informatix-Pty-Ltd/Intro-To-Linux/blob/main/BioInfoX-log.png?raw=true" align="right" width="150">
-
-**FungiPhyloGen** was developed by [**Stanford Kwenda**](https://www.linkedin.com/in/stanford-kwenda-7bb87530/)
-
-### How to Cite
-If you use this pipeline in your research, please cite this repository:
-> Kwenda, S., Mwamba, T. M., Naicker, S., Maphanga, T. G., Nzimande, S. P., Jallow, S., & Govender, N. P. (2026). FungiPhyloGen: A Nextflow pipeline for fungal genomic epidemiology (v1.1.0). Zenodo. https://doi.org/10.5281/zenodo.18121445
-
-### Software References
-This pipeline leverages the following excellent open-source tools. If you use FungiPhyloGen, please ensure you also cite the underlying tools in your methods section:
-
-* **Nextflow:** Di Tommaso, P., et al. (2017). Nextflow enables reproducible computational workflows. *Nature Biotechnology*.
-* **FastQC:** Andrews, S. (2010). FastQC: A Quality Control Tool for High Throughput Sequence Data.
-* **Trim Galore:** Krueger, F. (2015). Trim Galore.
-* **BWA:** Li, H., & Durbin, R. (2009). Fast and accurate short read alignment with Burrows-Wheeler transform. *Bioinformatics*.
-* **SAMtools & BCFtools:** Danecek, P., et al. (2021). Twelve years of SAMtools and BCFtools. *GigaScience*.
-* **SnpEff:** Cingolani, P., et al. (2012). A program for annotating and predicting the effects of single nucleotide polymorphisms, SnpEff. *Fly*.
-* **snp-dists:** Seemann, T. (2020). snp-dists: Pairwise SNP distance matrix from a FASTA sequence alignment.
-* **IQ-TREE:** Minh, B. Q., et al. (2020). IQ-TREE 2: New Models and Efficient Methods for Phylogenetic Inference in the Genomic Era. *Molecular Biology and Evolution*.
-* **RapidNJ:** Simonsen, M., et al. (2011). Rapid neighbour-joining. *WABI*.
-* **MultiQC:** Ewels, P., et al. (2016). MultiQC: summarize analysis results for multiple tools and samples in a single report. *Bioinformatics*.
-
-## 💰 Funding
-
-This work was supported by **[]** under grant number **[]**.
-
-* **Principal Investigator:** [Professor Nelesh Govender](https://www.wits.ac.za/people/academic-a-z-listing/g/neleshgovenderwitsacza/)
+MIT. See [`LICENSE`](LICENSE).

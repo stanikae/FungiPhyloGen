@@ -4,6 +4,27 @@ All notable changes to FungiPhyloGen are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-30
+
+### Added
+- **Self-Contained Offline HTML Run Report (`FINAL_REPORT`):** Pure Python 3.10 standard-library report (`results/report/<prjName>_fpg_report.html`) featuring executive KPI cards, alignment/coverage depth bar chart, core SNP alignment QC, pairwise SNP distance heatmap and nearest-neighbor summary, inline SVG rectangular phylogram from IQ-TREE, targeted AMR tables/matrices, clade-grouped within-/between-clade SNP statistics, and a collapsible provenance manifest.
+- **Alignment & Coverage QC (`BAM_COVERAGE_QC`, `AGGREGATE_COVERAGE_QC`):** Per-sample mapped read percentages, mean depth, and genome breadth at >=1x, >=5x, and >=10x (`results/qc/alignment_coverage/`).
+- **Targeted Antifungal Resistance Screening (`TARGETED_AMR`):** Replaces legacy post-processing with an integrated Nextflow module supporting *C. auris* B8441 V2/V3 locus maps (`--amr_cauris_ref_version`), species-agnostic custom gene lists/maps (`--amr_gene_list`, `--amr_gene_map`), external mutation catalogues (`--amr_catalogue`), and high-impact variant flags.
+- **Provisional *C. auris* Clade Assignment (`CAURIS_CLADE_ASSIGN`):** Nearest-control clade typing (`--cauris_clade_controls`) with automatic singleton-control exclusion, control cross-validation diagnostics, and `INFO/AF` filter warnings.
+- **Unified Provenance Manifest (`COLLECT_VERSIONS`):** Emits `software_versions.yml`, `tool_versions_manifest.tsv`, and `run_provenance.json` under `results/pipeline_info/`.
+- **Automated Unit Test Suite (`tests/`):** 17 Python unit tests covering VCF-to-SNP conversion, AMR screening, clade assignment, provenance aggregation, HTML reporting, and Conda/container pinning policies.
+
+### Changed
+- **Nextflow 26.x Native Parser Compatibility:** Standardized DSL2 syntax, channel handling, and explicit container/Conda pinning across all 20 workflow, module, and config files (`nextflow lint` clean).
+- **Clean Sample IDs Across Downstream Artifacts (`REHEADERVCF`):** Eliminated `_sorted_marked.bam` suffixes from merged VCFs, SNP alignments, distance matrices, and trees.
+- **Hardened *De Novo* Assembly (`DENOVO`):** Defaulted SPAdes to `--isolate` (configurable via `--spades_mode`), enforced memory caps, and added intermediate directory cleanup.
+
+### Validated
+- 82-sample *C. auris* V2 regression (AMR + clade assignment).
+- 5-isolate *C. auris* V3 end-to-end smoke test (70/70 tasks).
+- 5-isolate *C. parapsilosis* multi-species test (clean skipping of *C. auris* modules).
+- 9-sample multi-clade *C. auris* end-to-end test (Clades I–V controls + clinical isolates, 111/111 tasks).
+
 ## [1.2.1] - 2026-11-26
 
 ### Changed
