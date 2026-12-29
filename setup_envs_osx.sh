@@ -1,11 +1,9 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -u
 
-# Define the list of environment files
 ENV_FILES=(
-    "lib/vcftools.yml"
     "lib/align.yml"
     "lib/fpgVcf2FastaEnv.yml"
-    "lib/vcfkit.yml"
     "lib/callVar.yml"
     "lib/phylo.yml"
     "lib/fpgDenovo.yml"
@@ -15,37 +13,34 @@ ENV_FILES=(
 )
 
 echo "=========================================="
-echo "Starting Conda Environment Setup for FungiPhyloGen"
+echo "Starting Conda Environment Setup for FungiPhyloGen (macOS)"
 echo "=========================================="
 
-# check if conda is installed
 if ! command -v conda &> /dev/null; then
     echo "Error: Conda is not installed or not in your PATH."
     exit 1
 fi
 
-# Loop through each file
+CONDA_BASE="$(conda info --base)"
+
+if [[ "$(uname -m)" == "arm64" ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+    echo "Error: Rosetta 2 is required for osx-64 bioinformatics packages on Apple Silicon."
+    echo "Run: softwareupdate --install-rosetta --agree-to-license"
+    exit 1
+fi
+
 for env_file in "${ENV_FILES[@]}"; do
     if [ -f "$env_file" ]; then
-        # OPTIMIZATION 1: Safer extraction of env name (handles spacing and Windows carriage returns)
         env_name=$(awk '/^name:/ {print $2; exit}' "$env_file" | tr -d '\r')
-        
         echo "Processing $env_file (Env Name: $env_name)..."
 
-        # OPTIMIZATION 2: Exact word match for environment checking to prevent partial string matches
         if conda info --envs | awk '{print $1}' | grep -Fxq "$env_name"; then
             echo "  [SKIP] Environment '$env_name' already exists."
         else
             echo "  [CREATE] Creating environment '$env_name' using osx-64 emulation..."
-            
-            # OPTIMIZATION 3: Force Intel architecture for Apple Silicon compatibility
-            # Removed the '-y' flag as `conda env create` does not strictly support it and it can cause warnings
-            CONDA_SUBDIR=osx-64 conda env create --file "$env_file" --solver=libmamba
-            
-            # Check if the command was successful
-            if [ $? -eq 0 ]; then
-                # OPTIMIZATION 4: Lock the architecture so future `conda install` commands in this env don't break it
-                conda run -n "$env_name" conda config --env --set subdir osx-64
+            if CONDA_SUBDIR=osx-64 CONDA_CHANNEL_PRIORITY=flexible \
+                conda env create --file "$env_file" --solver=libmamba; then
+                conda config --file "${CONDA_BASE}/envs/${env_name}/.condarc" --set subdir osx-64
                 echo "  [SUCCESS] $env_name created successfully."
             else
                 echo "  [ERROR] Failed to create $env_name."

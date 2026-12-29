@@ -1,131 +1,137 @@
-#!/usr/bin/env nextflow
-nextflow.enable.dsl=2
-
 process GETREPEATS {
-   conda "$params.cacheDir/fpgMaskRepeats"
-  // publishDir "$params.refMasked", mode: 'copy'
-  
-  label 'process_medium'
+    tag "${ref.simpleName}"
+    label 'process_medium'
 
-  input:
-    file(ref)
+    conda "${params.condaCacheDir}/fpgMaskRepeats"
 
-  output:
-    path('out.delta'), emit: delta
-    path('out.coords'), emit: coord
+    input:
+    path ref
 
-  script:
+    output:
+    path 'out.delta',      emit: delta
+    path 'out.coords.tsv', emit: coords_tsv
+    path 'versions.yml',   emit: versions
 
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  """
-  #!/usr/bin/env bash
-  
-  #if ! [[ -d bwa ]]; then mkdir rpts; fi
-  
-  nucmer --coords $ref $ref 
+    nucmer --coords "$ref" "$ref"
+    show-coords -r -T -H out.delta > out.coords.tsv
 
-  """
+    MUMMER_VER=\$( (nucmer --version 2>&1 || true) | awk '/version/ {v=\$NF} END {print (v ? v : "3.23")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        mummer: "\${MUMMER_VER}"
+    END_VERSIONS
+    """
 }
-
-
-
 
 process REPEATSBED {
-   conda "$params.cacheDir/fpgMaskRepeats"
-  // publishDir "$params.refMasked", mode: 'copy'
+    tag "repeats_bed"
+    label 'process_medium'
 
-  label 'process_medium'
+    conda "${params.condaCacheDir}/fpgMaskRepeats"
 
-  input:
-    file(repeats)
+    input:
+    path coords_tsv
 
-  output:
-    path('repeats.bed'), emit: rpts_bed
+    output:
+    path 'repeats.bed',  emit: rpts_bed
+    path 'versions.yml', emit: versions
 
-  script:
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
+    awk -F'\\t' 'BEGIN { OFS="\\t" }
+        !(\$8 == \$9 && \$1 == \$3 && \$2 == \$4) {
+            s = (\$1 < \$2 ? \$1 : \$2) - 1
+            e = (\$1 < \$2 ? \$2 : \$1)
+            if (s < 0) s = 0
+            if (e > s) print \$8, s, e
+        }' "$coords_tsv" \\
+      | LC_ALL=C sort -k1,1 -k2,2n \\
+      > repeats.raw.bed
 
-  """
-  #!/usr/bin/env bash
+    if [[ -s repeats.raw.bed ]]; then
+        bedtools merge -i repeats.raw.bed > repeats.bed
+    else
+        : > repeats.bed
+    fi
 
-  #if ! [[ -d bwa ]]; then mkdir rpts; fi
-
-
-  show-coords -r -T -H $repeats \
-  | awk '{if (\$1 != \$3 && \$2 != \$4) print \$0}' \
-  | awk '{print \$8\"\\t\"\$1"\\t"\$2}' \
-  | sort -k1,1V -k2,3n  > repeats.bed
-
-
-  """
+    BT_VER=\$( (bedtools --version 2>&1 || true) | awk 'NR==1 {gsub(/^v/, "", \$2); v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bedtools: "\${BT_VER}"
+    END_VERSIONS
+    """
 }
-
-
-
-
 
 process MASKREF {
-   conda "$params.cacheDir/fpgMaskRepeats"
-   label 'process_medium'
+    tag "${ref.simpleName}"
+    label 'process_medium'
 
-   publishDir "$params.refMasked", mode: 'copy'
+    conda "${params.condaCacheDir}/fpgMaskRepeats"
 
+    input:
+    path ref
+    path bed
 
-  input:
-    file(ref)
-    file(bed)
+    output:
+    path "${ref.simpleName}_masked.fasta", emit: masked_fa
+    path "versions.yml", emit: versions
 
-  output:
-    path('*masked.fasta'), emit: masked_fa
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  script:
+    maskFastaFromBed -fi "$ref" -bed "$bed" -fo "${ref.simpleName}_masked.fasta"
 
-
-  """
-  #!/usr/bin/env bash
-
-  if ! [[ -d masked ]]; then mkdir masked; fi
-
-  maskFastaFromBed -fi $ref -bed $bed -fo ${ref.simpleName}_masked.fasta
-
-  """
+    BT_VER=\$( (bedtools --version 2>&1 || true) | awk 'NR==1 {gsub(/^v/, "", \$2); v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bedtools: "\${BT_VER}"
+    END_VERSIONS
+    """
 }
-
-
-
 
 process INDEXREF {
-  conda "$params.cacheDir/fpgAlign"
-  label 'process_medium'
+    tag "${ref.simpleName}"
+    label 'process_medium'
 
-  publishDir "$params.refIndex", mode: 'copy'
+    conda "${params.condaCacheDir}/fpgAlign"
 
-  input:
-  file(ref)
+    input:
+    path ref
 
-  output:
-   path(bwa) , emit: indx
-   val true, emit: prs
+    output:
+    path "bwa", emit: indx
+    path "versions.yml", emit: versions
 
-  script:
-  """
-  #!/usr/bin/env bash
-  
-  if ! [[ -d bwa ]]; then mkdir bwa; fi
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  bwa index -p bwa/${ref.simpleName} $ref
+    mkdir -p bwa
+    bwa index -p "bwa/${ref.simpleName}" "$ref"
 
-  """
+    BWA_VER=\$( (bwa 2>&1 || true) | awk '/^Version:/ {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bwa: "\${BWA_VER}"
+    END_VERSIONS
+    """
 }
-
-
-/*
-workflow {
-  GETREPEATS(file("$params.refseq"))  
-  REPEATSBED(GETREPEATS.out.delta)  
-  MASKREF(file("$params.refseq"),REPEATSBED.out.rpts_bed)
-  INDEXREF(MASKREF.out.masked_fa) 
-}
-*/
-
-

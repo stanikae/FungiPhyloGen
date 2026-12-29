@@ -1,9 +1,13 @@
-
 __pycache__/
-.DS_Store
-.nextflow.log*
-*.py[cod]
 **/__pycache__/
+*.py[cod]
+.DS_Store
 **/.DS_Store
-# Python bytecode
+.nextflow/
+.nextflow.log*
+work/
+results/
+logs/
+containers/
 resolved_config*.txt
+fpg_repomix.md

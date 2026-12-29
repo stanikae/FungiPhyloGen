@@ -1,187 +1,126 @@
-#!/usr/bin/env nextflow
-nextflow.enable.dsl=2
-
-
-
 process RUNIQTREE {
- // tag "$sampleId"
+    tag "${params.prjName}"
+    label 'process_high'
 
-  label 'process_high'
+    conda "${params.condaCacheDir}/fpgPhylogen"
 
-  conda "$params.cacheDir/fpgPhylogen"
-  publishDir "$params.iq", mode: 'copy'
+    input:
+    path msa
 
+    output:
+    path "*.contree",  emit: con
+    path "*.treefile", emit: tre
+    path "*.iqtree",   emit: iq_log
+    path "*.mldist",   emit: mldist
+    path "*.bionj",    emit: bionj
+    path "*.log",      emit: log
+    path "*.gz",       emit: zp
+    path "versions.yml", emit: versions
 
-  input:
-    //val ready
-    path(msa)
+    script:
+    def seed_arg    = params.iqtree_seed != null ? "-seed ${params.iqtree_seed}" : ''
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  output:
-    path("*.contree"), emit: con
-    path("*.treefile"), emit: tre
-    path("*.iqtree"), emit: iq_log
-    path("*.mldist"), emit: mldist
-    path("*.bionj"), emit: bionj
-    path("*.log"), emit: log
-    path("*.gz"),emit: zp
+    IQTREE_BIN=\$(command -v iqtree2 || command -v iqtree)
 
+    "\$IQTREE_BIN" -s "$msa" --prefix "${params.prjName}" -T AUTO -m GTR+F+ASC+R4 -o "reference" -B 1000 --threads-max ${task.cpus} ${seed_arg}
 
-
-  script:
-
-
-  """
-  #!/usr/bin/env bash
-
-  if ! [[ -d iqtree ]]; then mkdir iqtree; fi
-  
-  #cd "./iqtree"
-  
-  pfx=`basename $projectDir`
-
-  iqtree -s $msa --prefix \$pfx -T AUTO -m GTR+F+ASC+R4 -o "reference" -B 1000 --threads-max ${task.cpus} 
- 
-  """
-
+    IQ_VER=\$( ("\$IQTREE_BIN" --version 2>&1 || true) | awk '/version/ {for (i=1;i<=NF;i++) if (\$i=="version" && v=="") v=\$(i+1)} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        iqtree: "\${IQ_VER}"
+    END_VERSIONS
+    """
 }
-
-
-
-
 
 process RUNRAPIDNJ {
-   label 'process_medium'
-   
-   conda "$params.cacheDir/fpgPhylogen"
-   publishDir "$params.nj", mode: 'copy'
+    tag "${params.prjName}"
+    label 'process_medium'
 
-   input:
-     path(msa)
+    conda "${params.condaCacheDir}/fpgPhylogen"
 
+    input:
+    path msa
 
-   output:
-     path("*.dist"), emit: dist
-     path("*.nwk"), emit: nwk
+    output:
+    path "*.dist", emit: dist
+    path "*.nwk",  emit: nwk
+    path "versions.yml", emit: versions
 
-   script:
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-   """
-   #!/usr/bin/env bash
-   
-   if ! [[ -d rapidnj ]]; then mkdir rapidnj; fi
+    rapidnj -i fa -c ${task.cpus} -b 1000 -o m -x "${params.prjName}.rapidnj.1000bootstraps.dist" "$msa"
+    rapidnj -i fa -c ${task.cpus} -b 1000 -o t -x "${params.prjName}.rapidnj.1000bootstraps.nwk" "$msa"
 
-  
-   rapidnj -i fa -c ${task.cpus} -b 1000 -o m -x rapid.nj.1000bootstraps.dist $msa
-
-   rapidnj -i fa -c ${task.cpus} -b 1000 -o t -x rapid.nj.1000bootstraps.nwk $msa
-
-
-   """
-
-
+    RNJ_VER=\$( (rapidnj 2>&1 || true) | awk '{for (i=1;i<=NF;i++) if (\$i ~ /^[0-9]+\\.[0-9]+(\\.[0-9]+)?\$/ && v=="") v=\$i} END {print (v ? v : "2.3.2")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        rapidnj: "\${RNJ_VER}"
+    END_VERSIONS
+    """
 }
-
 
 process RUNSNPDISTS {
-  label 'process_high'
+    tag "${params.prjName}"
+    label 'process_high'
 
-  conda "$params.cacheDir/fpgPhylogen"
-  publishDir "$params.dist", mode: 'copy'
+    conda "${params.condaCacheDir}/fpgPhylogen"
 
-  input:
+    input:
     path msa
-    path vmsa
 
-  output:
-    path("snpdists/*snpdist.csv"), emit: dist
-    path("snpdists/*.snpdistmolten.csv"), emit: molt
-    path("snpdists/*vcf2phylo.snpdist.csv"), emit: vdist
-    path("snpdists/*.vcf2phylo.snpdistmolten.csv"), emit: vmolt
+    output:
+    path "snpdists/${params.prjName}.snpdist.csv",       emit: dist
+    path "snpdists/${params.prjName}.snpdistmolten.csv", emit: molt
+    path "versions.yml", emit: versions
 
-  script:
-  """
-  #!/usr/bin/env bash
-  set -euo pipefail
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  mkdir -p snpdists
+    mkdir -p snpdists
 
-  pfx=\$(basename "$projectDir")
+    snp-dists -j ${task.cpus} -c "$msa" > "snpdists/${params.prjName}.snpdist.csv"
+    snp-dists -j ${task.cpus} -a -m -c "$msa" > "snpdists/${params.prjName}.snpdistmolten.csv"
 
-  snp-dists \
-    -j ${task.cpus} \
-    -c \
-    "$msa" \
-    > snpdists/\${pfx}.snpdist.csv
-
-  snp-dists \
-    -j ${task.cpus} \
-    -a \
-    -m \
-    -c \
-    "$msa" \
-    > snpdists/\${pfx}.snpdistmolten.csv
-
-  snp-dists \
-    -j ${task.cpus} \
-    -c \
-    "$vmsa" \
-    > snpdists/\${pfx}.vcf2phylo.snpdist.csv
-
-  snp-dists \
-    -j ${task.cpus} \
-    -a \
-    -m \
-    -c \
-    "$vmsa" \
-    > snpdists/\${pfx}.vcf2phylo.snpdistmolten.csv
-
-  for file in \
-    snpdists/\${pfx}.snpdist.csv \
-    snpdists/\${pfx}.snpdistmolten.csv \
-    snpdists/\${pfx}.vcf2phylo.snpdist.csv \
-    snpdists/\${pfx}.vcf2phylo.snpdistmolten.csv
-  do
-    if [[ -s "\$file" ]]; then
-      sed -i.bak 's/_sorted_marked\\.bam//g' "\$file"
-      rm -f "\${file}.bak"
-    fi
-  done
-  """
+    SD_VER=\$( (snp-dists -v 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        snp-dists: "\${SD_VER}"
+    END_VERSIONS
+    """
 }
-
-
-
 
 workflow WFIQTREE {
-  take:
+    take:
     aln
-    valn
 
-  main:
-     RUNIQTREE(aln)
-     RUNSNPDISTS(aln,valn)
+    main:
+    RUNIQTREE(aln)
+    RUNSNPDISTS(aln)
 
-  emit:
-   con_tre = RUNIQTREE.out.con
-   iq_tre = RUNIQTREE.out.tre
-   iq_log = RUNIQTREE.out.iq_log
-   iq_mldist = RUNIQTREE.out.mldist
-   iq_bionj = RUNIQTREE.out.bionj
-   log_file = RUNIQTREE.out.log
-   snp_dist = RUNSNPDISTS.out.dist
-   snp_molt = RUNSNPDISTS.out.molt
-   snp_vdist = RUNSNPDISTS.out.vdist
-   snp_vmolt = RUNSNPDISTS.out.vmolt
-        
+    ch_versions = RUNIQTREE.out.versions.mix(RUNSNPDISTS.out.versions)
 
+    emit:
+    con_tre   = RUNIQTREE.out.con
+    iq_tre    = RUNIQTREE.out.tre
+    iq_log    = RUNIQTREE.out.iq_log
+    iq_mldist = RUNIQTREE.out.mldist
+    iq_bionj  = RUNIQTREE.out.bionj
+    log_file  = RUNIQTREE.out.log
+    snp_dist  = RUNSNPDISTS.out.dist
+    snp_molt  = RUNSNPDISTS.out.molt
+    versions  = ch_versions
 }
-
-
-
-/*
-workflow {
- WFIQTREE(file("$params.resultsDir/results/variants/SNPfasta/fpg_snp_aln.fa"))
-
-}
-*/
-

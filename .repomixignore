@@ -1,0 +1,31 @@
+# macOS & runtime artifacts
+.DS_Store
+work/
+results/
+logs/
+.nextflow*
+*.html
+*.trace.txt
+
+# Reference genomes & sequencing/variant data
+ref/
+*.fna
+*.fa
+*.fasta
+*.gbff
+*.gbk
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.bam
+*.bai
+*.cram
+*.vcf
+*.vcf.gz
+*.tbi
+*.bcf
+*.csi
+*.png
+*.jpg
+*.pdf
