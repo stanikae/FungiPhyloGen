@@ -1,0 +1,14 @@
+locus_tag	gene_name	drug_class	high_impact_review	description
+B9J08_03698	ERG11	Azoles	false	Lanosterol 14-alpha-demethylase; azole target
+B9J08_02922	FKS1	Echinocandins	true	1,3-beta-glucan synthase; echinocandin target
+B9J08_04780	TAC1b	Azoles	false	Transcriptional regulator of azole-efflux pathways
+B9J08_01918	MRR1	Azoles/Multidrug	false	Regulator of the Mrr1/Mdr1 azole-resistance pathway
+B9J08_02123	CDR1	Azoles	false	ABC transporter; azole efflux pump
+B9J08_01933	FUR1	Flucytosine	true	Uracil phosphoribosyltransferase; flucytosine pathway
+B9J08_05445	FCY2	Flucytosine	true	Cytosine permease; flucytosine uptake
+B9J08_01595	ERG3	Azoles/Polyenes	true	Sterol C-5 desaturase
+B9J08_04223	ERG6	Polyenes	true	Sterol 24-C-methyltransferase
+B9J08_02359	FLO8	Experimental/Multidrug	false	Transcription factor; experimental multidrug-resistance candidate
+B9J08_00960	MEC3	Experimental/Polyenes	false	DNA-damage checkpoint protein
+B9J08_03606	PEA2	Experimental/Other	false	Polarisome/cell-polarisation component
+B9J08_01093	CIS2	Experimental/Echinocandins	false	Gamma-glutamyltransferase; experimental echinocandin-resistance candidate

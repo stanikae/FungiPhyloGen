@@ -8,6 +8,9 @@ include { ALIGNBWAMEM; MARKDUPS; SORTMARKED; SAMINDEX; BAM_COVERAGE_QC; AGGREGAT
 include { BCFTOOLS }                       from '../modules/callVariants.nf'
 include { WFIQTREE; RUNRAPIDNJ }           from '../modules/phyloTrees.nf'
 include { WFANNOTATESNP }                  from '../modules/annotate.nf'
+include { TARGETED_AMR }                   from '../modules/targetedAmr.nf'
+include { CAURIS_CLADE_ASSIGN }            from '../modules/caurisClades.nf'
+include { DENOVO }                         from '../modules/denovo.nf'
 include { COLLECT_VERSIONS }               from '../modules/versions.nf'
 
 def resolveGitCommit(repoDir) {
@@ -28,7 +31,7 @@ def resolveGitCommit(repoDir) {
 
 workflow FUNGIPHYLOGEN {
 
-    // 1. Dynamic filter profile validation (evaluated after CLI overrides)
+    // 1. Dynamic filter profile & parameter validation
     def active_filter = params.filters[params.filter_profile]
     if (!active_filter) {
         error """
@@ -38,6 +41,14 @@ workflow FUNGIPHYLOGEN {
         Available Profiles:
           - ${params.filters.keySet().join('\n          - ')}
         """.stripIndent()
+    }
+
+    if (!(params.amr_cauris_ref_version in ['v2', 'v3'])) {
+        error "Invalid --amr_cauris_ref_version '${params.amr_cauris_ref_version}'. Allowed values: 'v2', 'v3'."
+    }
+
+    if (!(params.spades_mode in ['isolate', 'careful'])) {
+        error "Invalid --spades_mode '${params.spades_mode}'. Allowed values: 'isolate', 'careful'."
     }
 
     if (!params.samplesheet) {
@@ -73,6 +84,8 @@ workflow FUNGIPHYLOGEN {
         seen_ids[cols[0]] = true
     }
 
+    def cauris_profiles = ['cauris', 'cauris_small', 'cauris_batch', 'cauris_all']
+
     log.info """
     =========================================
     FungiPhyloGen ${workflow.manifest.version}
@@ -86,6 +99,9 @@ workflow FUNGIPHYLOGEN {
     Ploidy         : ${params.ploidy}
     Filter Profile : ${params.filter_profile}
     Filter Logic   : ${active_filter}
+    Run AMR Report : ${params.run_amr} (C. auris ref map: ${params.amr_cauris_ref_version})
+    Run De Novo    : ${params.run_denovo} (SPAdes mode: ${params.spades_mode})
+    Clade Controls : ${params.cauris_clade_controls ?: 'not provided (skipped)'}
     Results Dir    : ${params.resultsDir}
     Config         : ${workflow.configFiles}
     =========================================
@@ -182,11 +198,66 @@ workflow FUNGIPHYLOGEN {
         .mix(WFIQTREE.out.versions)
         .mix(RUNRAPIDNJ.out.versions)
 
-    // 8. SNP annotation
+    // 8. SNP annotation & species-agnostic targeted AMR reporting
     WFANNOTATESNP(BCFTOOLS.out.pass_vcf, refseq_file, gbk_file)
     ch_versions = ch_versions.mix(WFANNOTATESNP.out.versions)
 
-    // 9. Aggregate complete tool versions & run provenance manifest
+    if (params.run_amr) {
+        def default_cauris_map = file(
+            "${projectDir}/assets/amr/cauris_b8441_${params.amr_cauris_ref_version}_genes.tsv",
+            checkIfExists: true
+        )
+        def resolved_amr_map = params.amr_gene_map
+            ? file(params.amr_gene_map, checkIfExists: true)
+            : (params.filter_profile in cauris_profiles ? default_cauris_map : null)
+        def resolved_amr_list = params.amr_gene_list
+            ? file(params.amr_gene_list, checkIfExists: true)
+            : null
+        def resolved_amr_cat = params.amr_catalogue
+            ? file(params.amr_catalogue, checkIfExists: true)
+            : null
+
+        if (resolved_amr_map || resolved_amr_list) {
+            TARGETED_AMR(
+                WFANNOTATESNP.out.eff,
+                file("${projectDir}/scripts/fpg_targeted_amr.py", checkIfExists: true),
+                resolved_amr_map  ? channel.value(resolved_amr_map)  : channel.value([]),
+                resolved_amr_list ? channel.value(resolved_amr_list) : channel.value([]),
+                resolved_amr_cat  ? channel.value(resolved_amr_cat)  : channel.value([])
+            )
+            ch_versions = ch_versions.mix(TARGETED_AMR.out.versions)
+        } else {
+            log.info "Skipping TARGETED_AMR for profile '${params.filter_profile}': pass --amr_gene_list <locus_tags.txt> and/or --amr_gene_map <genes.tsv> to enable species-specific AMR screening."
+        }
+    }
+
+    // 9. Optional provisional C. auris clade assignment
+    if (params.filter_profile in cauris_profiles) {
+        if (params.cauris_clade_controls) {
+            CAURIS_CLADE_ASSIGN(
+                BCFTOOLS.out.snp_distances,
+                BCFTOOLS.out.snp_comparable_sites,
+                BCFTOOLS.out.snp_manifest,
+                file(params.cauris_clade_controls, checkIfExists: true),
+                file("${projectDir}/scripts/fpg_cauris_clades.py", checkIfExists: true),
+                params.filter_profile,
+                active_filter
+            )
+            ch_versions = ch_versions.mix(CAURIS_CLADE_ASSIGN.out.versions)
+        } else {
+            log.warn "Skipping CAURIS_CLADE_ASSIGN: --cauris_clade_controls not provided."
+        }
+    } else if (params.cauris_clade_controls) {
+        log.warn "Ignoring --cauris_clade_controls because filter_profile '${params.filter_profile}' is not a C. auris profile."
+    }
+
+    // 10. Optional de novo genome assembly
+    if (params.run_denovo) {
+        DENOVO(ch_reads_for_alignment)
+        ch_versions = ch_versions.mix(DENOVO.out.versions)
+    }
+
+    // 11. Aggregate complete tool versions & run provenance manifest
     COLLECT_VERSIONS(
         ch_versions.collect(),
         file("${projectDir}/scripts/fpg_collect_provenance.py", checkIfExists: true),
