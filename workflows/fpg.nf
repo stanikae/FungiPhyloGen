@@ -12,6 +12,7 @@ include { TARGETED_AMR }                   from '../modules/targetedAmr.nf'
 include { CAURIS_CLADE_ASSIGN }            from '../modules/caurisClades.nf'
 include { DENOVO }                         from '../modules/denovo.nf'
 include { COLLECT_VERSIONS }               from '../modules/versions.nf'
+include { FINAL_REPORT }                   from '../modules/report.nf'
 
 def resolveGitCommit(repoDir) {
     if (workflow.commitId) {
@@ -130,9 +131,9 @@ workflow FUNGIPHYLOGEN {
     GETREPEATS(refseq_file)
     REPEATSBED(GETREPEATS.out.coords_tsv)
     MASKREF(refseq_file, REPEATSBED.out.rpts_bed)
-    def ch_ref_masked = MASKREF.out.masked_fa.first()
+    def ch_ref_masked = MASKREF.out.masked_fa
     INDEXREF(ch_ref_masked)
-    def ch_ref_index = INDEXREF.out.indx.first()
+    def ch_ref_index = INDEXREF.out.indx
 
     ch_versions = ch_versions
         .mix(GETREPEATS.out.versions)
@@ -202,6 +203,9 @@ workflow FUNGIPHYLOGEN {
     WFANNOTATESNP(BCFTOOLS.out.pass_vcf, refseq_file, gbk_file)
     ch_versions = ch_versions.mix(WFANNOTATESNP.out.versions)
 
+    def ch_amr_mutations = channel.value([])
+    def ch_amr_matrix    = channel.value([])
+    def ch_amr_manifest  = channel.value([])
     if (params.run_amr) {
         def default_cauris_map = file(
             "${projectDir}/assets/amr/cauris_b8441_${params.amr_cauris_ref_version}_genes.tsv",
@@ -225,6 +229,9 @@ workflow FUNGIPHYLOGEN {
                 resolved_amr_list ? channel.value(resolved_amr_list) : channel.value([]),
                 resolved_amr_cat  ? channel.value(resolved_amr_cat)  : channel.value([])
             )
+            ch_amr_mutations = TARGETED_AMR.out.mutations
+            ch_amr_matrix    = TARGETED_AMR.out.matrix
+            ch_amr_manifest  = TARGETED_AMR.out.manifest
             ch_versions = ch_versions.mix(TARGETED_AMR.out.versions)
         } else {
             log.info "Skipping TARGETED_AMR for profile '${params.filter_profile}': pass --amr_gene_list <locus_tags.txt> and/or --amr_gene_map <genes.tsv> to enable species-specific AMR screening."
@@ -232,6 +239,8 @@ workflow FUNGIPHYLOGEN {
     }
 
     // 9. Optional provisional C. auris clade assignment
+    def ch_clades_tsv     = channel.value([])
+    def ch_clade_manifest = channel.value([])
     if (params.filter_profile in cauris_profiles) {
         if (params.cauris_clade_controls) {
             CAURIS_CLADE_ASSIGN(
@@ -243,6 +252,8 @@ workflow FUNGIPHYLOGEN {
                 params.filter_profile,
                 active_filter
             )
+            ch_clades_tsv     = CAURIS_CLADE_ASSIGN.out.tsv
+            ch_clade_manifest = CAURIS_CLADE_ASSIGN.out.manifest
             ch_versions = ch_versions.mix(CAURIS_CLADE_ASSIGN.out.versions)
         } else {
             log.warn "Skipping CAURIS_CLADE_ASSIGN: --cauris_clade_controls not provided."
@@ -266,5 +277,21 @@ workflow FUNGIPHYLOGEN {
         gbk_file,
         git_commit,
         active_filter
+    )
+
+    // 12. Self-contained HTML run summary report
+    FINAL_REPORT(
+        file("${projectDir}/scripts/fpg_generate_report.py", checkIfExists: true),
+        AGGREGATE_COVERAGE_QC.out.summary,
+        BCFTOOLS.out.snp_alignment_qc,
+        BCFTOOLS.out.snp_distances,
+        BCFTOOLS.out.snp_manifest,
+        COLLECT_VERSIONS.out.manifest_tsv,
+        COLLECT_VERSIONS.out.provenance_json,
+        ch_amr_mutations,
+        ch_amr_matrix,
+        ch_amr_manifest,
+        ch_clades_tsv,
+        ch_clade_manifest
     )
 }
