@@ -10,6 +10,7 @@ process FINAL_REPORT {
     path alignment_qc
     path distances_tsv
     path snp_manifest
+    path treefile
     path versions_tsv
     path provenance_json
     path amr_mutations
@@ -23,8 +24,9 @@ process FINAL_REPORT {
     path "versions.yml",                      emit: versions
 
     script:
-    def amr_args = amr_mutations ? "--amr-mutations \"${amr_mutations}\" --amr-matrix \"${amr_matrix}\" --amr-manifest \"${amr_manifest}\"" : ''
-    def clade_args = clades_tsv ? "--clades-tsv \"${clades_tsv}\" --clade-manifest \"${clade_manifest}\"" : ''
+    def tree_arg    = treefile      ? "--treefile \"${treefile}\"" : ''
+    def amr_args    = amr_mutations ? "--amr-mutations \"${amr_mutations}\" --amr-matrix \"${amr_matrix}\" --amr-manifest \"${amr_manifest}\"" : ''
+    def clade_args  = clades_tsv    ? "--clades-tsv \"${clades_tsv}\" --clade-manifest \"${clade_manifest}\"" : ''
     def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
@@ -42,6 +44,7 @@ process FINAL_REPORT {
         --snp-manifest "${snp_manifest}" \\
         --versions-tsv "${versions_tsv}" \\
         --provenance-json "${provenance_json}" \\
+        ${tree_arg} \\
         ${amr_args} \\
         ${clade_args}
 
