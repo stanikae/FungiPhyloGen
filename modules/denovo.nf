@@ -1,62 +1,89 @@
-#!/usr/bin/env nextflow
-nextflow.enable.dsl=2
-
-
 process SPADES {
-  label 'process_long' 
- 
-  //conda ("$params.condaPath/fpgDenovo" ? "$params.cacheDir/fpgDenovo" : null)
-  //conda "$params.cacheDir/fpgDenovo"
-  conda "$params.condaPath/fpgDenovo"
-  publishDir "$params.deNovo", mode: 'copy'
+    tag "${meta.id}"
+    label 'process_long'
 
-  input:
-  tuple val(sampleID), file(read1), file(read2) 
+    conda "${params.condaCacheDir}/fpgDenovo"
 
-  output:
-   //path("corrected/*.fastq*") , emit: cor
-   path("scaffolds.fasta") , emit: scaf
-   //path("contigs.fasta") , emit: ctg
-   path("assembly_graph_with_scaffolds.gfa") , emit: scaf_gfa
-   //path("assembly_graph.fastg"), emit: gfa
-   //path("contigs.paths"), emit: ctg_path
-   path("scaffolds.paths"), emit: scaf_path
+    input:
+    tuple val(meta), path(reads)
 
-  script:
-  """
-  #!/usr/bin/env bash
-  
-  dirNam=`echo "$sampleID"`
-  if ! [[ -d \$dirNam ]]; then mkdir \$dirNam; fi
+    output:
+    tuple val(meta), path("${meta.id}_scaffolds.fasta"), emit: scaf
+    path "${meta.id}_assembly_graph_with_scaffolds.gfa", emit: scaf_gfa
+    path "${meta.id}_scaffolds.paths",                   emit: scaf_path
+    path "versions.yml",                                 emit: versions
 
-  spades.py -o \$dirNam --careful -1 "$read1" -2 "$read2" -t ${task.cpus} --cov-cutoff auto 
-  
- 
-  """
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    spades.py \\
+        -o "${meta.id}" \\
+        --careful \\
+        -1 "${reads[0]}" \\
+        -2 "${reads[1]}" \\
+        -t ${task.cpus} \\
+        --cov-cutoff auto
+
+    cp "${meta.id}/scaffolds.fasta" "${meta.id}_scaffolds.fasta"
+    cp "${meta.id}/assembly_graph_with_scaffolds.gfa" "${meta.id}_assembly_graph_with_scaffolds.gfa"
+    cp "${meta.id}/scaffolds.paths" "${meta.id}_scaffolds.paths"
+
+    SPADES_VER=\$( (spades.py --version 2>&1 || true) | awk '{v=\$NF} END {gsub(/^v/, "", v); print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        spades: "\${SPADES_VER}"
+    END_VERSIONS
+    """
 }
 
+process ASSEMBLY_QC {
+    tag "assembly_qc"
+    label 'process_low'
 
+    conda "${params.condaCacheDir}/fpgDenovo"
+
+    input:
+    path scaffolds
+
+    output:
+    path "${params.prjName}_assembly_stats.tsv", emit: stats
+    path "versions.yml",                         emit: versions
+
+    script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    seqfu stats --nice --tsv ${scaffolds} > "${params.prjName}_assembly_stats.tsv"
+
+    SEQFU_VER=\$( (seqfu version 2>&1 || true) | awk 'NR==1 {v=\$NF} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        seqfu: "\${SEQFU_VER}"
+    END_VERSIONS
+    """
+}
 
 workflow DENOVO {
     take:
-      cln_reads
+    ch_reads
 
     main:
+    SPADES(ch_reads)
+    ASSEMBLY_QC(SPADES.out.scaf.map { _meta, fasta -> fasta }.collect())
 
-        SPADES (
-                cln_reads.
-                        map { it -> def key = it.name.toString().tokenize('_').get(0).replace('[','')
-                                return tuple(key, file(it[0]), file(it[1])) }
-                        //.groupTuple()
-                        //.view()
-       )
+    ch_versions = SPADES.out.versions.first().mix(ASSEMBLY_QC.out.versions)
+
     emit:
-     //cor = SPADES.out.cor
-     scaf = SPADES.out.scaf
-     //ctg = SPADES.out.ctg
-     scaf_gfa = SPADES.out.scaf_gfa
-     //ctg_path = SPADES.out.ctg_path
-     scaf_path = SPADES.out.scaf_path
+    scaf      = SPADES.out.scaf
+    scaf_gfa  = SPADES.out.scaf_gfa
+    scaf_path = SPADES.out.scaf_path
+    stats     = ASSEMBLY_QC.out.stats
+    versions  = ch_versions
 }
-
-

@@ -10,16 +10,17 @@
 
 ## 2. Entry Point, Configuration & Runtime Contracts
 - **Nextflow compatibility:** Must run natively under Nextflow DSL2 with default `v2` syntax parser (`NXF_SYNTAX_PARSER=v1` must NOT be required). No `addParams(...)`; no runtime mutation of `params.*`.
-- **Standard files:** Auto-loaded `nextflow.config` and `main.nf` at repo root.
-- **Execution profiles:** `standard` (local Conda), `slurm` (HPC Conda), `docker`, `apptainer`/`singularity`, and `test`.
-- **Container & environment policy:** Every process specifies both a `conda` environment and a pinned immutable Biocontainer tag (never `:latest`). Legacy environments `lib/vcftools.yml` and `lib/vcfkit.yml` are removed; `lib/fpgVcf2FastaEnv.yml` requires only `python=3.10`.
-- **Output naming & directories:** All run-level output prefixes use `${params.prjName}` (never `basename "$projectDir"`). Publish directories under `${params.resultsDir}` are standardized:
-  - `qc/raw_fastqc`, `qc/clean_fastqc`, `qc/multiqc`, `qc/alignment_coverage`
+- **Standard files:** Auto-loaded `nextflow.config`, `conf/modules.config`, `conf/containers.config` (Sprint 4), and `main.nf` at repo root (with thin backward-compatible shims `FungiPhyloGen.config` and `main_fpg.nf`).
+- **Execution profiles:** `standard` (local Conda), `slurm` (HPC Conda), `docker`, `docker_arm64`, `apptainer`, and `singularity`.
+- **Container & environment policy:** Hardened Conda YAMLs (`conda-forge` > `bioconda`, no `anaconda`/`defaults`, no unused bloat) paired with verified, pinned immutable container tags in `conf/containers.config` (Sprint 4).
+- **Provenance & tool versions:** Every computational process probes its live tool binaries and emits `versions.yml`. `COLLECT_VERSIONS` aggregates all executed processes into `pipeline_info/software_versions.yml`, `pipeline_info/tool_versions_manifest.tsv`, and `pipeline_info/run_provenance.json`.
+- **Output naming & directories:** All run-level output prefixes use `${params.prjName}` (never `basename "$projectDir"`). Publish directories under `${params.resultsDir}`:
+  - `qc/raw_fastqc`, `qc/clean_fastqc`, `qc/multiqc/raw`, `qc/multiqc/clean`, `qc/alignment_coverage`
   - `trimmed`, `reference/masked`, `reference/index`, `align`
-  - `variants/raw_per_sample`, `variants/filtered_per_sample`, `variants/merged`, `variants/normalized`, `variants/soft_filtered`, `variants/final_vcf`, `variants/msa`
+  - `variants/raw_per_sample`, `variants/filtered_per_sample`, `variants/merged`, `variants/reheadered`, `variants/normalized`, `variants/soft_filtered`, `variants/final_vcf`, `variants/msa`
   - `phylogeny/iqtree`, `phylogeny/rapidnj`, `phylogeny/snpdists`
   - `annotation/snpeff`, `annotation/amr`
-  - `clade_assignment`, `assemblies` (optional), `pipeline_info` (`versions.yml`, trace, report)
+  - `clade_assignment`, `assemblies` (optional), `pipeline_info`
 
 ## 3. Input Contracts (Fail-Fast Validation)
 - `--samplesheet`: CSV with exact header `sampleID,read1,read2`. Must reject empty files, missing columns, duplicate `sampleID`, reserved ID `reference`, or nonexistent FASTQ paths before submitting tasks.
@@ -31,40 +32,17 @@
   - `--run_denovo`: Boolean (default `false`) enabling optional per-sample SPAdes assembly + `seqfu stats`.
 
 ## 4. Scientific & Algorithmic Contracts
-1. **Repeat Masking (`GETREPEATS` -> `REPEATSBED` -> `MASKREF`):**
-   - `nucmer --coords` self-alignment of `--refseq`.
-   - `REPEATSBED` must exclude only exact same-contig self-diagonal hits (`!($8 == $9 && $1 == $3 && $2 == $4)`), convert 1-based MUMmer start coordinates to 0-based half-open BED (`start - 1`, ensuring `start < end`), sort (`sort -k1,1V -k2,2n`), and merge overlapping intervals via `bedtools merge` prior to `maskFastaFromBed`.
-2. **Alignment & Sample Identity (`INDEXREF` -> `ALIGNBWAMEM` -> `MARKDUPS` -> `SORTMARKED` -> `SAMINDEX` -> `BAM_COVERAGE_QC`):**
-   - `ALIGNBWAMEM` must receive the BWA index explicitly via staged Nextflow `path` channel (never search `$workDir`).
-   - `bwa mem` must attach read groups: `-R "@RG\tID:${meta.id}\tSM:${meta.id}\tPL:ILLUMINA"`.
-   - `SORTMARKED` + `SAMINDEX` emit paired `[meta, bam, bai]` consumed by `CALLVARIANTS` and `BAM_COVERAGE_QC`.
-   - `BAM_COVERAGE_QC` computes and aggregates per-sample **mean depth of coverage**, **breadth of coverage** at `>=5x` and `>=10x`, and mapped-read percentage.
-3. **Variant Calling, Merging & Filtering (`BCFTOOLS` subworkflow):**
-   - Per-sample `bcftools mpileup -a AD,DP,SP,ADF,ADR -Q 30` -> `bcftools call -a GQ --ploidy ${params.ploidy} -m`.
-   - Per-sample filter: `TYPE="snp" && QUAL>=20 && INFO/DP>=5`.
-   - Cohort merge retains `bcftools merge -0` (explicit analytical assumption documented in `README.md` and provenance manifest).
-   - Sample headers in `merged.bcf` / `final.pass.vcf.gz` must equal `sampleID` exactly (no `_sorted_marked.bam` suffix).
-   - `bcftools norm -m -any -f <masked_ref>` piped to `bcftools +fill-tags -- -t AC,AN,AF`.
-   - Soft filter via `bcftools filter -s FAIL -e '<active_filter>'`, followed by `PASS`-only extraction.
-4. **Canonical SNP Alignment (`VCFSNPS2FASTA`):**
-   - Sole alignment engine: `scripts/fpg_vcf_to_snp_alignment.py` (all legacy Broad/`vcf2phylip` scripts deleted).
-   - Zero secondary biological filtering; reconstructs normalized split multiallelic positions into 1 column; preserves explicit missing genotypes as `N`; emits FASTA, site manifest, alignment QC, pairwise SNP distances, comparable-site counts, and SHA-256 `fpg_snp_manifest.json`.
-5. **Phylogenetics (`RUNIQTREE`, `RUNRAPIDNJ`, `RUNSNPDISTS`):**
-   - All consume canonical `fpg_snp_aln.fa` exclusively.
-   - Support optional `--iqtree_seed` for deterministic test runs.
-6. **Annotation & Integrated Targeted AMR (`RUNSNPEFF` -> `TARGETED_AMR`):**
-   - `RUNSNPEFF` builds local GenBank DB from `--refseq` + `--gbk` and annotates `final.pass.vcf.gz`.
-   - `TARGETED_AMR` (Python + SnpSift on PATH, no hardcoded jar version paths, no append `>>` bugs) evaluates all `ANN` entries per record (not only `ANN{0}`), supports configurable locus-to-gene TSVs, and handles haploid (`1`, `2`, ...) and diploid (`0/1`, `1/1`) ALT genotypes cleanly.
-7. **Provisional Clade Assignment (`CAURIS_CLADE_ASSIGN`):**
-   - Consumes `[distances, comparable, manifest]` directly from `BCFTOOLS` channel emits.
-   - Verifies SHA-256 hashes against `fpg_snp_manifest.json`.
-   - Fixes singleton-control self-exclusion: if a control is the sole representative of its clade, emits `candidate_clade=""`, `status="control_diagnostic"`, `reason="singleton_control_excluded"` while still reporting nearest out-of-clade neighbor.
-   - Accepts `cauris`, `cauris_small`, `cauris_batch`, and `cauris_all` (adding a manifest warning whenever `INFO/AF` filtering is active on multi-clade cohorts).
-8. **Optional *De Novo* Assembly (`SPADES` + `ASSEMBLY_QC`):**
-   - Enabled only when `--run_denovo true`. Uses `${params.cacheDir}/fpgDenovo` (or pinned SPAdes container), writes into `${meta.id}/`, and emits `${meta.id}_scaffolds.fasta`, GFA, paths, and `seqfu stats` TSV.
+1. **Repeat Masking (`GETREPEATS` -> `REPEATSBED` -> `MASKREF`):** `nucmer --coords` + `show-coords -r -T -H`; exclude only exact same-contig diagonal self-hits (`!($8 == $9 && $1 == $3 && $2 == $4)`); convert 1-based starts to 0-based BED; `LC_ALL=C sort`; `bedtools merge` prior to `maskFastaFromBed`.
+2. **Alignment & Coverage QC (`INDEXREF` -> `ALIGNBWAMEM` -> `MARKDUPS` -> `SORTMARKED` -> `SAMINDEX` -> `BAM_COVERAGE_QC` -> `AGGREGATE_COVERAGE_QC`):** Staged BWA index channel (never scan `$workDir`); `-R "@RG\tID:${meta.id}\tSM:${meta.id}\tLB:${meta.id}\tPL:ILLUMINA"`; per-sample and cohort mean depth of coverage, breadth of coverage (`>=1x`, `>=5x`, `>=10x`), and mapped-read percentage.
+3. **Variant Calling, Merging & Filtering (`BCFTOOLS`):** Per-sample `bcftools mpileup -a AD,DP,SP,ADF,ADR -Q 30` -> `bcftools call -a GQ --ploidy ${params.ploidy} -m`; per-sample filter `TYPE="snp" && QUAL>=20 && INFO/DP>=5`; cohort `bcftools merge -0` retained and documented; clean `sampleID` headers; `bcftools norm -m -any` + `bcftools +fill-tags -t AC,AN,AF`; profile-driven soft filter + PASS extraction.
+4. **Canonical SNP Alignment (`VCFSNPS2FASTA`):** Sole alignment engine `scripts/fpg_vcf_to_snp_alignment.py` with zero secondary biological filtering, split-multiallelic reconstruction, comparable-site counts, and SHA-256 manifest.
+5. **Phylogenetics (`RUNIQTREE`, `RUNRAPIDNJ`, `RUNSNPDISTS`):** All consume `fpg_snp_aln.fa` exclusively; optional `--iqtree_seed`.
+6. **Annotation & Integrated Targeted AMR (`RUNSNPEFF` -> `TARGETED_AMR`):** Local GenBank SnpEff DB + multi-transcript `ANN` targeted AMR reporter (Sprint 5).
+7. **Provisional Clade Assignment (`CAURIS_CLADE_ASSIGN`):** Hardened nearest-control lineage module with SHA-256 verification and singleton-control handling (Sprint 5).
+8. **Optional *De Novo* Assembly (`SPADES` + `ASSEMBLY_QC`):** Enabled via `--run_denovo true` (Sprint 5).
 
 ## 5. Verification Gates (Required for v2.0.0 Release)
-- Unit tests (`python3 -m unittest discover -s tests -v`) pass covering `fpg_vcf_to_snp_alignment.py`, `fpg_cauris_clades.py`, and `fpg_targeted_amr.py`.
-- End-to-end local smoke run passes under Nextflow 26.x with **default v2 parser** (no `NXF_SYNTAX_PARSER=v1`).
-- Regression check confirms v2.0.0 reproduces validated v1.2.1 `final.pass.vcf.gz` / `ERG11` calls and distance matrices (with clean `sampleID` headers and verified repeat-masking delta).
+- Unit tests (`python3 -m unittest discover -s tests -v`) pass for `fpg_vcf_to_snp_alignment.py`, `fpg_collect_provenance.py`, `fpg_cauris_clades.py`, and `fpg_targeted_amr.py`.
+- Native Nextflow 26.x default v2 parser check passes without `NXF_SYNTAX_PARSER=v1`.
+- Container registry check (`scripts/verify_containers.sh`) passes for all pinned tags; Conda vs. container parity verified on 7-isolate smoke dataset.
 - 3-way benchmark completed on Li et al. (2023) 35-isolate *C. auris* dataset against `MycoSNP` and `CorgiSNPs`.

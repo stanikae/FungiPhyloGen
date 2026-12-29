@@ -1,14 +1,8 @@
-#!/usr/bin/env nextflow
-nextflow.enable.dsl=2
-
-// --- MODULE: VARIANT CALLING ---
-
 process CALLVARIANTS {
     tag "${meta.id}"
-    publishDir "$params.bcftl/raw_per_sample", mode: 'symlink'
-
-    conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
+
+    conda "${params.condaCacheDir}/fpgCallVariants"
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -17,8 +11,10 @@ process CALLVARIANTS {
     output:
     tuple val(meta), path("${meta.id}.raw.bcf"), emit: bcf
     tuple val(meta), path("${meta.id}.raw.bcf.csi"), emit: bcf_idx
+    path "versions.yml", emit: versions
 
     script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
@@ -33,30 +29,38 @@ process CALLVARIANTS {
     bcftools call \\
         --threads ${task.cpus} \\
         -a GQ \\
-        --ploidy $params.ploidy \\
+        --ploidy ${params.ploidy} \\
         -m \\
         -Ob \\
         -o "${meta.id}.raw.bcf"
 
     bcftools index --threads ${task.cpus} "${meta.id}.raw.bcf"
+
+    BCF_VER=\$( (bcftools --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bcftools: "\${BCF_VER}"
+    END_VERSIONS
     """
 }
 
 process FILTERSAMPLE {
     tag "${meta.id}"
-    publishDir "$params.bcftl/filtered_per_sample", mode: 'symlink'
-
-    conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
+
+    conda "${params.condaCacheDir}/fpgCallVariants"
 
     input:
     tuple val(meta), path(bcf), path(bcf_idx)
 
     output:
-    path("${meta.id}.filtered.bcf"), emit: smpl_filt
-    path("${meta.id}.filtered.bcf.csi"), emit: smpl_idx
+    path "${meta.id}.filtered.bcf", emit: smpl_filt
+    path "${meta.id}.filtered.bcf.csi", emit: smpl_idx
+    path "versions.yml", emit: versions
 
     script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
@@ -69,15 +73,21 @@ process FILTERSAMPLE {
         "$bcf"
 
     bcftools index --threads ${task.cpus} "${meta.id}.filtered.bcf"
+
+    BCF_VER=\$( (bcftools --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bcftools: "\${BCF_VER}"
+    END_VERSIONS
     """
 }
 
 process BCFMERGE {
     tag "merge"
-    publishDir "$params.bcftl/merged", mode: 'symlink'
-
-    conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
+
+    conda "${params.condaCacheDir}/fpgCallVariants"
 
     input:
     path bcf
@@ -86,8 +96,10 @@ process BCFMERGE {
     output:
     path "merged.bcf", emit: mge
     path "merged.bcf.csi", emit: mge_idx
+    path "versions.yml", emit: versions
 
     script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
@@ -100,15 +112,21 @@ process BCFMERGE {
         -o merged.bcf
 
     bcftools index --threads ${task.cpus} merged.bcf
+
+    BCF_VER=\$( (bcftools --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bcftools: "\${BCF_VER}"
+    END_VERSIONS
     """
 }
 
 process REHEADERVCF {
     tag "reheader"
-    publishDir "$params.bcftl/reheadered", mode: 'symlink'
-
-    conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
+
+    conda "${params.condaCacheDir}/fpgCallVariants"
 
     input:
     path bcf
@@ -117,8 +135,10 @@ process REHEADERVCF {
     output:
     path "reheadered.bcf", emit: reh_bcf
     path "reheadered.bcf.csi", emit: reh_idx
+    path "versions.yml", emit: versions
 
     script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
@@ -146,15 +166,21 @@ process REHEADERVCF {
         "${bcf}"
 
     bcftools index --threads ${task.cpus} reheadered.bcf
+
+    BCF_VER=\$( (bcftools --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bcftools: "\${BCF_VER}"
+    END_VERSIONS
     """
 }
 
 process BCFNORM {
     tag "normalize"
-    publishDir "$params.bcftl/normalized", mode: 'copy'
-
-    conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
+
+    conda "${params.condaCacheDir}/fpgCallVariants"
 
     input:
     path bcf
@@ -165,8 +191,10 @@ process BCFNORM {
     path "normalized.bcf", emit: bcf_norm
     path "normalized.bcf.csi", emit: idx_norm
     path "norm.log", emit: log_norm
+    path "versions.yml", emit: versions
 
     script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
@@ -187,25 +215,35 @@ process BCFNORM {
     bcftools index \\
         --threads ${task.cpus} \\
         normalized.bcf
+
+    BCF_VER=\$( (bcftools --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bcftools: "\${BCF_VER}"
+    END_VERSIONS
     """
 }
 
 process SOFTFILTERVCF {
     tag "soft_filter"
-    publishDir "$params.bcftl/soft_filtered", mode: 'copy'
-
-    conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
+
+    conda "${params.condaCacheDir}/fpgCallVariants"
 
     input:
     path bcf
     path idx
+    val active_filter
 
     output:
     path "soft_filtered.bcf", emit: bcf_filt
     path "soft_filtered.bcf.csi", emit: idx_filt
+    path "versions.yml", emit: versions
 
     script:
+    def escaped_filter = active_filter.replace("'", "'\"'\"'")
+    def runtime_env    = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
@@ -213,7 +251,7 @@ process SOFTFILTERVCF {
     bcftools filter \\
         --threads ${task.cpus} \\
         -s FAIL \\
-        -e '${params.active_filter}' \\
+        -e '${escaped_filter}' \\
         -Ob \\
         -o soft_filtered.bcf \\
         "$bcf"
@@ -221,15 +259,21 @@ process SOFTFILTERVCF {
     bcftools index \\
         --threads ${task.cpus} \\
         soft_filtered.bcf
+
+    BCF_VER=\$( (bcftools --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bcftools: "\${BCF_VER}"
+    END_VERSIONS
     """
 }
 
 process FILTERVCF {
     tag "extract_pass"
-    publishDir "$params.bcftl/final_vcf", mode: 'copy'
-
-    conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
+
+    conda "${params.condaCacheDir}/fpgCallVariants"
 
     input:
     path bcf
@@ -240,8 +284,10 @@ process FILTERVCF {
     path "final.pass.bcf.csi", emit: idx_pass, optional: true
     path "final.pass.vcf.gz", emit: vcf_pass, optional: true
     path "final.pass.vcf.gz.tbi", emit: tbi_pass, optional: true
+    path "versions.yml", emit: versions
 
     script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
@@ -257,18 +303,27 @@ process FILTERVCF {
         bcftools view -Oz -o final.pass.vcf.gz final.pass.bcf
         bcftools index -t final.pass.vcf.gz
     fi
+
+    BCF_VER=\$( (bcftools --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        bcftools: "\${BCF_VER}"
+    END_VERSIONS
     """
 }
 
 process VCFSNPS2FASTA {
     tag "vcf_to_fasta"
-    publishDir "$params.bcftl/msa", mode: 'copy'
-
-    conda "$params.cacheDir/fpgVcf2FastaEnv"
     label 'process_medium'
+
+    conda "${params.condaCacheDir}/fpgVcf2FastaEnv"
 
     input:
     path vcf
+    path converter_script
+    path version_file
+    val git_commit
 
     output:
     path "fpg_snp_aln.fa", emit: snp_msa
@@ -277,19 +332,28 @@ process VCFSNPS2FASTA {
     path "fpg_snp_distances.tsv", emit: distances
     path "fpg_snp_comparable_sites.tsv", emit: comparable_sites
     path "fpg_snp_manifest.json", emit: manifest
+    path "versions.yml", emit: versions
 
     script:
+    def runtime_env = (workflow.containerEngine && task.container) ? "${workflow.containerEngine}:${task.container}" : (task.conda ? "conda:${task.conda}" : "host")
     """
     #!/usr/bin/env bash
     set -euo pipefail
 
-    GIT_COMMIT=\$(git -C "$projectDir" rev-parse HEAD 2>/dev/null || printf 'unknown')
-
-    python "$projectDir/scripts/fpg_vcf_to_snp_alignment.py" \\
+    python3 "$converter_script" \\
         --vcf "$vcf" \\
         --output-prefix fpg_snp \\
-        --pipeline-version-file "$projectDir/VERSION" \\
-        --git-commit "\$GIT_COMMIT"
+        --pipeline-version-file "$version_file" \\
+        --git-commit "${git_commit}"
+
+    PY_VER=\$( (python3 --version 2>&1 || true) | awk 'NR==1 {v=\$2} END {print (v ? v : "unknown")}' )
+    CONV_VER=\$(awk -F'"' '/^CONVERTER_VERSION/ {v=\$2} END {print (v ? v : "unknown")}' "$converter_script")
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        _runtime: "${runtime_env}"
+        python: "\${PY_VER}"
+        fpg_vcf_to_snp_alignment: "\${CONV_VER}"
+    END_VERSIONS
     """
 }
 
@@ -297,6 +361,10 @@ workflow BCFTOOLS {
     take:
     ch_bam_indexed
     ch_ref
+    val_active_filter
+    ch_converter_script
+    ch_version_file
+    val_git_commit
 
     main:
     CALLVARIANTS(ch_bam_indexed, ch_ref)
@@ -308,9 +376,19 @@ workflow BCFTOOLS {
 
     REHEADERVCF(BCFMERGE.out.mge, BCFMERGE.out.mge_idx)
     BCFNORM(REHEADERVCF.out.reh_bcf, REHEADERVCF.out.reh_idx, ch_ref)
-    SOFTFILTERVCF(BCFNORM.out.bcf_norm, BCFNORM.out.idx_norm)
+    SOFTFILTERVCF(BCFNORM.out.bcf_norm, BCFNORM.out.idx_norm, val_active_filter)
     FILTERVCF(SOFTFILTERVCF.out.bcf_filt, SOFTFILTERVCF.out.idx_filt)
-    VCFSNPS2FASTA(FILTERVCF.out.vcf_pass)
+    VCFSNPS2FASTA(FILTERVCF.out.vcf_pass, ch_converter_script, ch_version_file, val_git_commit)
+
+    ch_versions = channel.empty()
+        .mix(CALLVARIANTS.out.versions.first())
+        .mix(FILTERSAMPLE.out.versions.first())
+        .mix(BCFMERGE.out.versions)
+        .mix(REHEADERVCF.out.versions)
+        .mix(BCFNORM.out.versions)
+        .mix(SOFTFILTERVCF.out.versions)
+        .mix(FILTERVCF.out.versions)
+        .mix(VCFSNPS2FASTA.out.versions)
 
     emit:
     pass_vcf             = FILTERVCF.out.vcf_pass
@@ -320,4 +398,5 @@ workflow BCFTOOLS {
     snp_distances        = VCFSNPS2FASTA.out.distances
     snp_comparable_sites = VCFSNPS2FASTA.out.comparable_sites
     snp_manifest         = VCFSNPS2FASTA.out.manifest
+    versions             = ch_versions
 }
