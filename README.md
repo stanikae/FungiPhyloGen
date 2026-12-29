@@ -7,29 +7,32 @@
 
 **FungiPhyloGen (FPG) v2.0.0** is a modular [Nextflow](https://www.nextflow.io/) DSL2 workflow for short-read, paired-end fungal whole-genome sequencing (WGS) analysis. It combines read QC, reference-based variant calling, a canonical SNP alignment, phylogenetic reconstruction, targeted antifungal-resistance (AMR) variant screening, optional provisional *Candida auris* clade assignment, and a self-contained offline HTML report.
 
-The workflow supports configurable haploid SNP-filter profiles for *C. auris*, *C. parapsilosis*, *Cryptococcus* spp., *Wickerhamomyces anomalus*, and other fungi. **Choose the reference assembly, annotation, and ploidy explicitly for the organism under study.** The SNP-alignment converter currently requires haploid genotypes; setting `--ploidy 2` does **not** make the complete phylogenetic workflow diploid-compatible.
+The pipeline includes configurable haploid SNP-filter profiles for *C. auris*, *C. parapsilosis*, *Cryptococcus* spp., *Wickerhamomyces anomalus*, and other fungi. Select the reference genome, GenBank annotation, and `--ploidy` explicitly for your target organism. Note that the canonical SNP-alignment converter requires haploid genotypes; setting `--ploidy 2` enables diploid variant calling only and is not validated for end-to-end diploid phylogenetics.
 
 ## Highlights
 
-- **Read and mapping QC:** FastQC, Trim Galore, MultiQC, BWA-MEM, Picard duplicate marking, and SAMtools mapping/depth metrics. Coverage summaries distinguish **mean depth** from reference breadth at **≥1×, ≥5×, and ≥10×**.
-- **Reference repeat masking:** MUMmer self-alignment, BEDTools repeat intervals, and masked reference indexing.
-- **Variant calling:** Per-isolate BCFtools calling, preliminary per-sample filtering, cohort `bcftools merge -0`, sample-name normalization, split-multiallelic normalization, AC/AN/AF annotation, and configurable cohort-level PASS filtering.
-- **Canonical SNP alignment:** `scripts/fpg_vcf_to_snp_alignment.py` reconstructs split records at the same genomic position, preserves explicit missing haploid genotypes as `N`, and produces alignment-site QC, raw SNP distances, comparable-site counts, and a SHA-256 manifest. It applies **no secondary biological filtering**.
-- **Phylogenetics:** IQ-TREE 2 maximum-likelihood inference (GTR+F+ASC+R4, 1,000 ultrafast bootstrap replicates, reference outgroup), RapidNJ, and independent `snp-dists` outputs.
-- **Targeted AMR:** SnpEff annotation and allele-aware targeted reporting, built-in *C. auris* B8441 V2/V3 gene maps, custom gene lists/maps for other species, and optional evidence catalogues. Reports distinguish catalogued markers, high-impact changes requiring review, and uncatalogued observations.
-- **Provisional *C. auris* clades:** Nearest-control SNP-fraction comparison with control diagnostics, comparable-site checks, singleton-control handling, and warnings about cohort allele-frequency filters.
-- **Optional assembly:** SPAdes `--isolate` or `--careful` mode and SeqFu assembly statistics.
-- **Offline report and provenance:** One self-contained HTML report with QC, SNP heatmap/nearest neighbors, inline IQ-TREE phylogram, optional AMR and clade sections, and process tool versions. Separate machine-readable manifests capture pipeline version/commit, selected filter, reference checksums, and runtime details.
+- **Read & Mapping QC:** FastQC, Trim Galore, MultiQC, BWA-MEM, Picard duplicate marking, and SAMtools mapping/depth metrics distinguishing **mean depth** from genome breadth at **≥1×, ≥5×, and ≥10×**.
+- **Reference Repeat Masking:** MUMmer self-alignment, BEDTools repeat masking, and masked reference indexing.
+- **Variant Calling:** Per-isolate BCFtools calling and preliminary filtering, cohort `bcftools merge -0`, sample-name normalization, multiallelic normalization, AC/AN/AF annotation, and profile-driven cohort PASS filtering.
+- **Canonical SNP Alignment:** `scripts/fpg_vcf_to_snp_alignment.py` reconstructs split records at the same genomic position, preserves missing haploid genotypes as `N`, and outputs alignment-site QC, raw pairwise SNP distances, comparable-site counts, and a SHA-256 manifest without applying secondary biological filters.
+- **Phylogenetics:** IQ-TREE 2 maximum-likelihood inference (`GTR+F+ASC+R4`, 1,000 ultrafast bootstrap replicates, reference outgroup), RapidNJ, and `snp-dists`.
+- **Targeted AMR Screening:** SnpEff annotation and allele-aware reporting with built-in *C. auris* B8441 V2/V3 gene maps, custom gene lists/maps for other species, and optional curated evidence catalogues distinguishing catalogued markers, high-impact variants requiring review, and uncatalogued observations.
+- **Provisional *C. auris* Clade Assignment:** Nearest-control SNP-fraction typing with control cross-validation diagnostics, comparable-site checks, singleton-control handling, and cohort allele-frequency filter warnings.
+- **Optional *De Novo* Assembly:** SPAdes (`--isolate` or `--careful`) with SeqFu assembly statistics.
+- **Offline Report & Provenance:** A portable, zero-CDN HTML report with QC charts, SNP distance heatmap/nearest neighbors, inline IQ-TREE phylogram, optional AMR and clade sections, and process tool versions, paired with machine-readable provenance manifests.
 
 ## Requirements
 
-- Nextflow **≥24.04.0** (validated with Nextflow **26.10.4** using the native DSL2 parser).
-- A compatible Java runtime and Git.
-- One execution backend: Conda (`standard` or `slurm`), Docker (`docker` or `docker_arm64`), or Apptainer/Singularity (`apptainer` or `singularity`).
-- Python **3.10+** to run the standalone unit tests. Pipeline Python tasks use their configured Conda environment or container.
-- Paired-end Illumina-style FASTQ files, a reference FASTA, and a **matching GenBank annotation from the same assembly**.
+- **Nextflow** `>= 24.04.0` (validated on Nextflow `26.10.4` native DSL2 parser)
+- **Java** (compatible with your Nextflow version) and **Git**
+- **Execution backend:** Conda (`standard` or `slurm`), Docker (`docker` or `docker_arm64`), or Apptainer/Singularity (`apptainer` or `singularity`)
+- **Python 3.10+** (only required locally if running the unit test suite)
+- **Inputs:** Paired-end Illumina FASTQ files, a reference FASTA, and a **matching GenBank annotation (`.gbff`/`.gbk`) from the same assembly**
 
-The default Conda environment parent is `~/anaconda3/envs`; the bundled Slurm profile includes a site-specific environment path and `batch` partition. **Review and override these paths and settings for your system.** On Apple Silicon, the repository includes `setup_envs_osx.sh` for Intel-package emulation; `docker_arm64` runs `amd64` images under emulation.
+**Platform & HPC configuration:**
+- **Conda:** Environments default to `~/anaconda3/envs`; override with `--condaCacheDir /path/to/envs`.
+- **SLURM:** Configure your cluster partition (`process.queue`), resource limits, and `--condaCacheDir` in a custom Nextflow config or CLI override.
+- **Apple Silicon (macOS):** Use `setup_envs_osx.sh` (requires Rosetta 2) for Conda, or `-profile docker_arm64` for `amd64` Docker images under emulation.
 
 ## Installation
 
