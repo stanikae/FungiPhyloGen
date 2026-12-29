@@ -35,7 +35,6 @@ include { SOFTFILTERVCF } from '../modules/callVariants.nf' addParams(bcftl: "$p
 include { BCFNORM } from '../modules/callVariants.nf' addParams(bcftl: "$params.resultsDir/variants")
 include { FILTERVCF } from '../modules/callVariants.nf' addParams(bcftl: "$params.resultsDir/variants")
 include { VCFSNPS2FASTA } from '../modules/callVariants.nf' addParams(bcftl: "$params.resultsDir/variants")
-include { VCF2PHYLIP } from '../modules/callVariants.nf' addParams(bcftl: "$params.resultsDir/variants")
 include { RUNIQTREE } from '../modules/phyloTrees.nf' addParams(iq: "$params.resultsDir/iqtree")
 include { RUNRAPIDNJ } from '../modules/phyloTrees.nf' addParams(nj: "$params.resultsDir/rapidnj")
 include { RUNSNPDISTS } from '../modules/phyloTrees.nf' addParams(dist: "$params.resultsDir/snpdists")
@@ -176,7 +175,7 @@ workflow FUNGIPHYLOGEN {
     BCFTOOLS(ch_sorted_bam, ch_ref_masked)
 
     // --- PHYLOGENY ---
-    WFIQTREE(BCFTOOLS.out.msa_snp, BCFTOOLS.out.aln_snp)
+    WFIQTREE(BCFTOOLS.out.msa_snp)
     RUNRAPIDNJ(BCFTOOLS.out.msa_snp)
 
     // --- SNP ANNOTATION ---

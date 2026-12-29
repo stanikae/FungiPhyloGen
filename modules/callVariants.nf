@@ -20,9 +20,6 @@ process CALLVARIANTS {
 
     script:
     """
-    # FIX: Added 'ADF,ADR' to the annotation tags (-a).
-    # This provides the raw forward/reverse counts needed to calculate FS later.
-    
     bcftools mpileup \
         --threads ${task.cpus} \
         -a AD,DP,SP,ADF,ADR \
@@ -49,7 +46,6 @@ process FILTERSAMPLE {
     conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
 
-
     input:
     tuple val(meta), path(bcf), path(bcf_idx)
 
@@ -59,9 +55,8 @@ process FILTERSAMPLE {
 
     script:
     """
-    # Debug print
     echo "Processing input BCF: $bcf"
-    
+
     bcftools filter \
         --threads ${task.cpus} \
         -i 'TYPE="snp" && QUAL>=20 && INFO/DP>=5' \
@@ -90,14 +85,6 @@ process BCFMERGE {
 
     script:
     """
-    # Per-sample inputs are sparse SNP-only BCFs. The -0 option represents
-    # absent SNP records as reference genotypes when constructing the
-    # population SNP matrix.
-    #
-    # Sparse record absence cannot distinguish confident reference calls
-    # from insufficient coverage. Therefore, downstream profiles use AC,
-    # AN and AF for population representation and do not use F_MISSING.
-
     bcftools merge \
         --threads ${task.cpus} \
         -0 \
@@ -115,7 +102,6 @@ process REHEADERVCF {
 
     conda "$params.cacheDir/fpgCallVariants"
     label 'process_high'
-
 
     input:
     path bcf
@@ -179,7 +165,6 @@ process BCFNORM {
     """
 }
 
-
 process SOFTFILTERVCF {
     tag "soft_filter"
     publishDir "$params.bcftl/soft_filtered", mode: 'copy'
@@ -200,12 +185,6 @@ process SOFTFILTERVCF {
     #!/usr/bin/env bash
     set -euo pipefail
 
-    # Apply the selected haploid population-SNP profile to the normalized
-    # multi-sample BCF. AC, AN, and AF have been materialized by fill-tags.
-    #
-    # Effective exclusion expression:
-    # ${params.active_filter}
-
     bcftools filter \
         --threads ${task.cpus} \
         -s FAIL \
@@ -219,7 +198,6 @@ process SOFTFILTERVCF {
         soft_filtered.bcf
     """
 }
-
 
 process FILTERVCF {
     tag "extract_pass"
@@ -241,10 +219,10 @@ process FILTERVCF {
     script:
     """
     #!/usr/bin/env bash
-    
+
     bcftools view --threads ${task.cpus} -f 'PASS' -Ob -o tmp.pass.bcf $bcf
 
-    N_VARIANTS=\$(bcftools view -H tmp.pass.bcf | wc -l) 
+    N_VARIANTS=\$(bcftools view -H tmp.pass.bcf | wc -l)
 
     if [ "\$N_VARIANTS" -gt 0 ]; then
         mv tmp.pass.bcf final.pass.bcf
@@ -252,11 +230,9 @@ process FILTERVCF {
 
         bcftools view -Oz -o final.pass.vcf.gz final.pass.bcf
         bcftools index -t final.pass.vcf.gz
-
     fi
-    """    
+    """
 }
-
 
 process VCFSNPS2FASTA {
     tag "vcf_to_fasta"
@@ -291,44 +267,10 @@ process VCFSNPS2FASTA {
     """
 }
 
-
-process VCF2PHYLIP {
-    tag "vcf_to_phylip"
-    publishDir "$params.bcftl/phylip", mode: 'copy'
-
-    conda "$params.cacheDir/fpgVcfTools"
-    label 'process_medium'
-
-    input:
-    path vcf
-
-    output:
-    path "vcf2phylip/vcfSNPs.min1.fasta", emit: snp_aln
-    path "vcf2phylip/vcfSNPs.min1.phy", emit: phy
-    path "vcf2phylip/vcfSNPs.min1.used_sites.tsv", emit: sites
-    path "vcf2phylip/vcfSNPs.min1.fold.fasta", emit: fold_aln
-
-    script:
-    """
-    #!/usr/bin/env bash
-    mkdir vcf2phylip
-    vcf2phylip.py -i $vcf -f -w -m 1 --output-folder vcf2phylip --output-prefix vcfSNPs
-
-    if [[ -f "vcf2phylip/vcfSNPs.min1.fasta" ]]; then
-        seqtk seq -Cl60 vcf2phylip/vcfSNPs.min1.fasta > vcf2phylip/vcfSNPs.min1.fold.fasta
-    else
-        echo ">no_variants_found" > vcf2phylip/vcfSNPs.min1.fasta
-        touch vcf2phylip/vcfSNPs.min1.phy
-        touch vcf2phylip/vcfSNPs.min1.used_sites.tsv
-        echo ">no_variants_found" > vcf2phylip/vcfSNPs.min1.fold.fasta
-    fi
-    """
-}
-
 workflow BCFTOOLS {
     take:
-    ch_bam 
-    ch_ref 
+    ch_bam
+    ch_ref
 
     main:
     CALLVARIANTS(ch_bam, ch_ref)
@@ -343,7 +285,6 @@ workflow BCFTOOLS {
     SOFTFILTERVCF(BCFNORM.out.bcf_norm, BCFNORM.out.idx_norm)
     FILTERVCF(SOFTFILTERVCF.out.bcf_filt, SOFTFILTERVCF.out.idx_filt)
     VCFSNPS2FASTA(FILTERVCF.out.vcf_pass)
-    VCF2PHYLIP(FILTERVCF.out.vcf_pass)
 
     emit:
     pass_vcf             = FILTERVCF.out.vcf_pass
@@ -353,6 +294,4 @@ workflow BCFTOOLS {
     snp_distances        = VCFSNPS2FASTA.out.distances
     snp_comparable_sites = VCFSNPS2FASTA.out.comparable_sites
     snp_manifest         = VCFSNPS2FASTA.out.manifest
-    aln_snp              = VCF2PHYLIP.out.snp_aln
-    aln_fold             = VCF2PHYLIP.out.fold_aln
 }

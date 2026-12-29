@@ -82,3 +82,7 @@ by the current implementation.
 
 Any replacement converter must preserve this validated reconstruction
 behaviour and emit one alignment column per unique genomic position.
+
+## Removal status (v2.0.0)
+
+Legacy converters (`templates/vcfSnpsToFasta.py`, `templates/vcf2phylip.py`, and `templates/broad-fungalgroup/`) and the `VCF2PHYLIP` workflow process were permanently removed in `v2.0.0`. This audit is retained for provenance.

@@ -7,3 +7,4 @@ __pycache__/
 **/.DS_Store
 # Python bytecode
 resolved_config*.txt
+fpg_repomix.md
