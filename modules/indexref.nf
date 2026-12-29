@@ -2,130 +2,103 @@
 nextflow.enable.dsl=2
 
 process GETREPEATS {
-   conda "$params.cacheDir/fpgMaskRepeats"
-  // publishDir "$params.refMasked", mode: 'copy'
-  
-  label 'process_medium'
+    tag "${ref.simpleName}"
+    conda "$params.cacheDir/fpgMaskRepeats"
+    label 'process_medium'
 
-  input:
-    file(ref)
+    input:
+    path ref
 
-  output:
+    output:
     path('out.delta'), emit: delta
     path('out.coords'), emit: coord
 
-  script:
+    script:
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-
-  """
-  #!/usr/bin/env bash
-  
-  #if ! [[ -d bwa ]]; then mkdir rpts; fi
-  
-  nucmer --coords $ref $ref 
-
-  """
+    nucmer --coords "$ref" "$ref"
+    """
 }
-
-
-
 
 process REPEATSBED {
-   conda "$params.cacheDir/fpgMaskRepeats"
-  // publishDir "$params.refMasked", mode: 'copy'
+    tag "repeats_bed"
+    conda "$params.cacheDir/fpgMaskRepeats"
+    label 'process_medium'
 
-  label 'process_medium'
+    input:
+    path repeats
 
-  input:
-    file(repeats)
-
-  output:
+    output:
     path('repeats.bed'), emit: rpts_bed
 
-  script:
+    script:
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
+    show-coords -r -T -H "$repeats" \\
+      | awk -F'\\t' 'BEGIN { OFS="\\t" }
+          !(\$8 == \$9 && \$1 == \$3 && \$2 == \$4) {
+              s = (\$1 < \$2 ? \$1 : \$2) - 1
+              e = (\$1 < \$2 ? \$2 : \$1)
+              if (s < 0) s = 0
+              if (e > s) print \$8, s, e
+          }' \\
+      | LC_ALL=C sort -k1,1 -k2,2n \\
+      > repeats.raw.bed
 
-  """
-  #!/usr/bin/env bash
-
-  #if ! [[ -d bwa ]]; then mkdir rpts; fi
-
-
-  show-coords -r -T -H $repeats \
-  | awk '{if (\$1 != \$3 && \$2 != \$4) print \$0}' \
-  | awk '{print \$8\"\\t\"\$1"\\t"\$2}' \
-  | sort -k1,1V -k2,3n  > repeats.bed
-
-
-  """
+    if [[ -s repeats.raw.bed ]]; then
+        bedtools merge -i repeats.raw.bed > repeats.bed
+    else
+        : > repeats.bed
+    fi
+    """
 }
-
-
-
-
 
 process MASKREF {
-   conda "$params.cacheDir/fpgMaskRepeats"
-   label 'process_medium'
+    tag "${ref.simpleName}"
+    conda "$params.cacheDir/fpgMaskRepeats"
+    label 'process_medium'
 
-   publishDir "$params.refMasked", mode: 'copy'
+    publishDir "$params.refMasked", mode: 'copy'
 
+    input:
+    path ref
+    path bed
 
-  input:
-    file(ref)
-    file(bed)
+    output:
+    path("${ref.simpleName}_masked.fasta"), emit: masked_fa
 
-  output:
-    path('*masked.fasta'), emit: masked_fa
+    script:
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  script:
-
-
-  """
-  #!/usr/bin/env bash
-
-  if ! [[ -d masked ]]; then mkdir masked; fi
-
-  maskFastaFromBed -fi $ref -bed $bed -fo ${ref.simpleName}_masked.fasta
-
-  """
+    maskFastaFromBed -fi "$ref" -bed "$bed" -fo "${ref.simpleName}_masked.fasta"
+    """
 }
-
-
-
 
 process INDEXREF {
-  conda "$params.cacheDir/fpgAlign"
-  label 'process_medium'
+    tag "${ref.simpleName}"
+    conda "$params.cacheDir/fpgAlign"
+    label 'process_medium'
 
-  publishDir "$params.refIndex", mode: 'copy'
+    publishDir "$params.refIndex", mode: 'copy'
 
-  input:
-  file(ref)
+    input:
+    path ref
 
-  output:
-   path(bwa) , emit: indx
-   val true, emit: prs
+    output:
+    path("bwa"), emit: indx
 
-  script:
-  """
-  #!/usr/bin/env bash
-  
-  if ! [[ -d bwa ]]; then mkdir bwa; fi
+    script:
+    """
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  bwa index -p bwa/${ref.simpleName} $ref
-
-  """
+    mkdir -p bwa
+    bwa index -p "bwa/${ref.simpleName}" "$ref"
+    """
 }
-
-
-/*
-workflow {
-  GETREPEATS(file("$params.refseq"))  
-  REPEATSBED(GETREPEATS.out.delta)  
-  MASKREF(file("$params.refseq"),REPEATSBED.out.rpts_bed)
-  INDEXREF(MASKREF.out.masked_fa) 
-}
-*/
-
-

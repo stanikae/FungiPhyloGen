@@ -24,9 +24,7 @@ process RUNIQTREE {
     #!/usr/bin/env bash
     set -euo pipefail
 
-    pfx=\$(basename "$projectDir")
-
-    iqtree -s "$msa" --prefix "\$pfx" -T AUTO -m GTR+F+ASC+R4 -o "reference" -B 1000 --threads-max ${task.cpus}
+    iqtree -s "$msa" --prefix "${params.prjName}" -T AUTO -m GTR+F+ASC+R4 -o "reference" -B 1000 --threads-max ${task.cpus}
     """
 }
 
@@ -48,8 +46,8 @@ process RUNRAPIDNJ {
     #!/usr/bin/env bash
     set -euo pipefail
 
-    rapidnj -i fa -c ${task.cpus} -b 1000 -o m -x rapid.nj.1000bootstraps.dist "$msa"
-    rapidnj -i fa -c ${task.cpus} -b 1000 -o t -x rapid.nj.1000bootstraps.nwk "$msa"
+    rapidnj -i fa -c ${task.cpus} -b 1000 -o m -x "${params.prjName}.rapidnj.1000bootstraps.dist" "$msa"
+    rapidnj -i fa -c ${task.cpus} -b 1000 -o t -x "${params.prjName}.rapidnj.1000bootstraps.nwk" "$msa"
     """
 }
 
@@ -63,8 +61,8 @@ process RUNSNPDISTS {
     path msa
 
     output:
-    path("snpdists/*snpdist.csv"), emit: dist
-    path("snpdists/*.snpdistmolten.csv"), emit: molt
+    path("snpdists/${params.prjName}.snpdist.csv"), emit: dist
+    path("snpdists/${params.prjName}.snpdistmolten.csv"), emit: molt
 
     script:
     """
@@ -73,31 +71,19 @@ process RUNSNPDISTS {
 
     mkdir -p snpdists
 
-    pfx=\$(basename "$projectDir")
+    snp-dists \\
+        -j ${task.cpus} \\
+        -c \\
+        "$msa" \\
+        > "snpdists/${params.prjName}.snpdist.csv"
 
-    snp-dists \
-        -j ${task.cpus} \
-        -c \
-        "$msa" \
-        > "snpdists/\${pfx}.snpdist.csv"
-
-    snp-dists \
-        -j ${task.cpus} \
-        -a \
-        -m \
-        -c \
-        "$msa" \
-        > "snpdists/\${pfx}.snpdistmolten.csv"
-
-    for file in \
-        "snpdists/\${pfx}.snpdist.csv" \
-        "snpdists/\${pfx}.snpdistmolten.csv"
-    do
-        if [[ -s "\$file" ]]; then
-            sed -i.bak 's/_sorted_marked\\.bam//g' "\$file"
-            rm -f "\${file}.bak"
-        fi
-    done
+    snp-dists \\
+        -j ${task.cpus} \\
+        -a \\
+        -m \\
+        -c \\
+        "$msa" \\
+        > "snpdists/${params.prjName}.snpdistmolten.csv"
     """
 }
 

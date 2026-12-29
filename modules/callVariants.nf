@@ -11,7 +11,7 @@ process CALLVARIANTS {
     label 'process_high'
 
     input:
-    tuple val(meta), path(bam)
+    tuple val(meta), path(bam), path(bai)
     path ref
 
     output:
@@ -20,22 +20,25 @@ process CALLVARIANTS {
 
     script:
     """
-    bcftools mpileup \
-        --threads ${task.cpus} \
-        -a AD,DP,SP,ADF,ADR \
-        -Q 30 \
-        -f $ref \
-        $bam \
-        -Ou | \
-    bcftools call \
-        --threads ${task.cpus} \
-        -a GQ \
-        --ploidy $params.ploidy \
-        -m \
-        -Ob \
-        -o ${meta.id}.raw.bcf
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-    bcftools index ${meta.id}.raw.bcf
+    bcftools mpileup \\
+        --threads ${task.cpus} \\
+        -a AD,DP,SP,ADF,ADR \\
+        -Q 30 \\
+        -f "$ref" \\
+        "$bam" \\
+        -Ou | \\
+    bcftools call \\
+        --threads ${task.cpus} \\
+        -a GQ \\
+        --ploidy $params.ploidy \\
+        -m \\
+        -Ob \\
+        -o "${meta.id}.raw.bcf"
+
+    bcftools index --threads ${task.cpus} "${meta.id}.raw.bcf"
     """
 }
 
@@ -55,16 +58,17 @@ process FILTERSAMPLE {
 
     script:
     """
-    echo "Processing input BCF: $bcf"
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-    bcftools filter \
-        --threads ${task.cpus} \
-        -i 'TYPE="snp" && QUAL>=20 && INFO/DP>=5' \
-        -Ob \
-        -o ${meta.id}.filtered.bcf \
-        $bcf
+    bcftools filter \\
+        --threads ${task.cpus} \\
+        -i 'TYPE="snp" && QUAL>=20 && INFO/DP>=5' \\
+        -Ob \\
+        -o "${meta.id}.filtered.bcf" \\
+        "$bcf"
 
-    bcftools index ${meta.id}.filtered.bcf
+    bcftools index --threads ${task.cpus} "${meta.id}.filtered.bcf"
     """
 }
 
@@ -85,11 +89,14 @@ process BCFMERGE {
 
     script:
     """
-    bcftools merge \
-        --threads ${task.cpus} \
-        -0 \
-        ${bcf} \
-        -Ob \
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    bcftools merge \\
+        --threads ${task.cpus} \\
+        -0 \\
+        ${bcf} \\
+        -Ob \\
         -o merged.bcf
 
     bcftools index --threads ${task.cpus} merged.bcf
@@ -113,14 +120,32 @@ process REHEADERVCF {
 
     script:
     """
-    bcftools query -l "${bcf}" | awk '{ old=\$1; sub(/\\.filtered\$/, "", \$1); print old "\t" \$1 }' > reheader.txt
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-    bcftools reheader \
-        -s reheader.txt \
-        -o reheadered.bcf \
+    bcftools query -l "${bcf}" \\
+      | awk '{
+          old=\$1
+          n=\$1
+          sub(/.*\\//, "", n)
+          sub(/_sorted_marked\\.bam\$/, "", n)
+          sub(/\\.bam\$/, "", n)
+          sub(/\\.filtered\$/, "", n)
+          print old "\\t" n
+        }' > reheader.txt
+
+    if [[ \$(cut -f2 reheader.txt | sort -u | wc -l) -ne \$(wc -l < reheader.txt) ]]; then
+        echo "ERROR: Duplicate sample names detected after header normalization:" >&2
+        cat reheader.txt >&2
+        exit 1
+    fi
+
+    bcftools reheader \\
+        -s reheader.txt \\
+        -o reheadered.bcf \\
         "${bcf}"
 
-    bcftools index reheadered.bcf
+    bcftools index --threads ${task.cpus} reheadered.bcf
     """
 }
 
@@ -146,21 +171,21 @@ process BCFNORM {
     #!/usr/bin/env bash
     set -euo pipefail
 
-    bcftools norm \
-        -m -any \
-        --threads ${task.cpus} \
-        -f "$ref" \
-        "$bcf" \
-        -Ou \
-        2> norm.log \
-    | bcftools +fill-tags \
-        -Ob \
-        -o normalized.bcf \
-        -- \
+    bcftools norm \\
+        -m -any \\
+        --threads ${task.cpus} \\
+        -f "$ref" \\
+        "$bcf" \\
+        -Ou \\
+        2> norm.log \\
+    | bcftools +fill-tags \\
+        -Ob \\
+        -o normalized.bcf \\
+        -- \\
         -t AC,AN,AF
 
-    bcftools index \
-        --threads ${task.cpus} \
+    bcftools index \\
+        --threads ${task.cpus} \\
         normalized.bcf
     """
 }
@@ -185,16 +210,16 @@ process SOFTFILTERVCF {
     #!/usr/bin/env bash
     set -euo pipefail
 
-    bcftools filter \
-        --threads ${task.cpus} \
-        -s FAIL \
-        -e '${params.active_filter}' \
-        -Ob \
-        -o soft_filtered.bcf \
+    bcftools filter \\
+        --threads ${task.cpus} \\
+        -s FAIL \\
+        -e '${params.active_filter}' \\
+        -Ob \\
+        -o soft_filtered.bcf \\
         "$bcf"
 
-    bcftools index \
-        --threads ${task.cpus} \
+    bcftools index \\
+        --threads ${task.cpus} \\
         soft_filtered.bcf
     """
 }
@@ -219,8 +244,9 @@ process FILTERVCF {
     script:
     """
     #!/usr/bin/env bash
+    set -euo pipefail
 
-    bcftools view --threads ${task.cpus} -f 'PASS' -Ob -o tmp.pass.bcf $bcf
+    bcftools view --threads ${task.cpus} -f 'PASS' -Ob -o tmp.pass.bcf "$bcf"
 
     N_VARIANTS=\$(bcftools view -H tmp.pass.bcf | wc -l)
 
@@ -259,21 +285,21 @@ process VCFSNPS2FASTA {
 
     GIT_COMMIT=\$(git -C "$projectDir" rev-parse HEAD 2>/dev/null || printf 'unknown')
 
-    python "$projectDir/scripts/fpg_vcf_to_snp_alignment.py" \
-        --vcf "$vcf" \
-        --output-prefix fpg_snp \
-        --pipeline-version-file "$projectDir/VERSION" \
+    python "$projectDir/scripts/fpg_vcf_to_snp_alignment.py" \\
+        --vcf "$vcf" \\
+        --output-prefix fpg_snp \\
+        --pipeline-version-file "$projectDir/VERSION" \\
         --git-commit "\$GIT_COMMIT"
     """
 }
 
 workflow BCFTOOLS {
     take:
-    ch_bam
+    ch_bam_indexed
     ch_ref
 
     main:
-    CALLVARIANTS(ch_bam, ch_ref)
+    CALLVARIANTS(ch_bam_indexed, ch_ref)
     FILTERSAMPLE(CALLVARIANTS.out.bcf.join(CALLVARIANTS.out.bcf_idx))
 
     smpl_filt_ch = FILTERSAMPLE.out.smpl_filt.collect()
