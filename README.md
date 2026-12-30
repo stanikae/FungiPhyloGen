@@ -5,7 +5,7 @@
 [![Conda](https://img.shields.io/badge/run%20with-Conda-3EB049.svg)](https://docs.conda.io/)
 [![Containers](https://img.shields.io/badge/containers-Docker%20%7C%20Apptainer%20%7C%20Singularity-2496ED.svg)](https://github.com/stanikae/FungiPhyloGen#requirements)
 
-**FungiPhyloGen (FPG) v2.0.0** is a modular [Nextflow](https://www.nextflow.io/) DSL2 workflow for short-read, paired-end fungal whole-genome sequencing (WGS) analysis. It combines read QC, reference-based variant calling, a canonical SNP alignment, phylogenetic reconstruction, targeted antifungal-resistance (AMR) variant screening, optional provisional *Candida auris* clade assignment, and a self-contained offline HTML report.
+**FungiPhyloGen (FPG) v2.1.1** is a modular [Nextflow](https://www.nextflow.io/) DSL2 workflow for short-read, paired-end fungal whole-genome sequencing (WGS) analysis. It combines read QC, reference-based variant calling, a canonical SNP alignment, phylogenetic reconstruction, targeted antifungal-resistance (AMR) variant screening, optional provisional lineage/clade assignment (e.g., *Candida auris* clades, *Cryptococcus* molecular types), and a self-contained offline HTML report.
 
 The pipeline includes configurable haploid SNP-filter profiles for *C. auris*, *C. parapsilosis*, *Cryptococcus* spp., *Wickerhamomyces anomalus*, and other fungi. Select the reference genome, GenBank annotation, and `--ploidy` explicitly for your target organism. Note that the canonical SNP-alignment converter requires haploid genotypes; setting `--ploidy 2` enables diploid variant calling only and is not validated for end-to-end diploid phylogenetics.
 
@@ -17,7 +17,7 @@ The pipeline includes configurable haploid SNP-filter profiles for *C. auris*, *
 - **Canonical SNP Alignment:** `scripts/fpg_vcf_to_snp_alignment.py` reconstructs split records at the same genomic position, preserves missing haploid genotypes as `N`, and outputs alignment-site QC, raw pairwise SNP distances, comparable-site counts, and a SHA-256 manifest without applying secondary biological filters.
 - **Phylogenetics:** IQ-TREE 2 maximum-likelihood inference (`GTR+F+ASC+R4`, 1,000 ultrafast bootstrap replicates, reference outgroup), RapidNJ, and `snp-dists`.
 - **Targeted AMR Screening:** SnpEff annotation and allele-aware reporting with built-in *C. auris* B8441 V2/V3 gene maps, custom gene lists/maps for other species, and optional curated evidence catalogues distinguishing catalogued markers, high-impact variants requiring review, and uncatalogued observations.
-- **Provisional *C. auris* Clade Assignment:** Nearest-control SNP-fraction typing with control cross-validation diagnostics, comparable-site checks, singleton-control handling, and cohort allele-frequency filter warnings.
+- **Provisional Lineage / Clade Assignment:** Species-agnostic nearest-control SNP-fraction typing for haploid cohorts (e.g., *C. auris* clades, *Cryptococcus* molecular types) with control cross-validation diagnostics, configurable comparable-site thresholds (`--min_comparable_fraction`), singleton-control handling, and cohort allele-frequency filter warnings.
 - **Optional *De Novo* Assembly:** SPAdes (`--isolate` or `--careful`) with SeqFu assembly statistics.
 - **Offline Report & Provenance:** A portable, zero-CDN HTML report with QC charts, SNP distance heatmap/nearest neighbors, inline IQ-TREE phylogram, optional AMR and clade sections, and process tool versions, paired with machine-readable provenance manifests.
 
@@ -39,7 +39,7 @@ The pipeline includes configurable haploid SNP-filter profiles for *C. auris*, *
 ```bash
 git clone [https://github.com/stanikae/FungiPhyloGen.git](https://github.com/stanikae/FungiPhyloGen.git)
 cd FungiPhyloGen
-git checkout v2.0.0
+git checkout v2.1.1
 nextflow -version
 ```
 
@@ -78,11 +78,11 @@ nextflow run main.nf \
   --prjName cauris_run \
   --filter_profile cauris_all \
   --amr_cauris_ref_version v3 \
-  --cauris_clade_controls /absolute/path/clade_controls.tsv \
+  --lineage_controls /absolute/path/clade_controls.tsv \
   --iqtree_seed 42
 ```
 
-Use `cauris_all` for exploratory multi-clade typing when retaining quality-passing minority-clade SNPs is important. The `cauris` profile requires cohort `INFO/AF ≥ 0.25` and may remove informative minority-clade variants. **The B8441 V3 gene map must match the supplied reference annotation**; choosing the map does not switch reference files. Omit `--cauris_clade_controls` to skip clade assignment.
+Use `cauris_all` for exploratory multi-clade typing when retaining quality-passing minority-clade SNPs is important. The `cauris` profile requires cohort `INFO/AF ≥ 0.25` and may remove informative minority-clade variants. **The B8441 V3 gene map must match the supplied reference annotation**; choosing the map does not switch reference files. Omit `--lineage_controls` to skip lineage/clade assignment (`--cauris_clade_controls` remains supported as a backwards-compatible alias).
 
 ### 3. Non-*C. auris* example
 
@@ -97,7 +97,7 @@ nextflow run main.nf \
   --filter_profile cparapsilosis
 ```
 
-For non-*C. auris* profiles, targeted AMR is skipped unless `--amr_gene_list` and/or `--amr_gene_map` is supplied. Clade assignment is specific to *C. auris* profiles and requires control metadata.
+For non-*C. auris* profiles, `TARGETED_AMR` is skipped automatically unless `--amr_gene_list` and/or `--amr_gene_map` is provided. Provisional lineage/molecular-type assignment (e.g., *Cryptococcus* VNI/VNII/VNB) can be enabled for any haploid species via `--lineage_controls` (recommended with a quality-only profile such as `crypto_all` and optional `--min_comparable_fraction`).
 
 ### 4. Alternative execution profiles
 
@@ -185,9 +185,9 @@ Before merging, each sample is filtered to `TYPE="snp" && QUAL>=20 && INFO/DP>=5
 
 ## Optional input formats
 
-### Clade controls
+### Lineage / clade controls (`--lineage_controls`)
 
-`--cauris_clade_controls` takes a tab-delimited file with the **exact** header `matrix_id<TAB>clade`. IDs must match taxa in the generated SNP matrix, normally the `sampleID` values from the samplesheet. At least two different clades must be represented.
+`--lineage_controls` (or legacy `--cauris_clade_controls`) takes a tab-delimited file with the header `matrix_id<TAB>lineage` or `matrix_id<TAB>clade`. IDs must match taxa in the generated SNP matrix, normally the `sampleID` values from the samplesheet. At least two different clades must be represented.
 
 ```tsv
 matrix_id	clade
@@ -274,7 +274,7 @@ The HTML report embeds charts and a phylogram without a CDN or external JavaScri
 
 ## Interpretation and limitations
 
-1. **`bcftools merge -0` is intentional in v2.0.0.** An absent per-sample variant record is represented as a reference genotype. This does **not** prove that the sample was callable at that position. Review alignment coverage and comparable-site QC; a zero-`N` alignment alone does not establish whole-genome callability.
+1. **`bcftools merge -0` is intentional in v2.1.1.** An absent per-sample variant record is represented as a reference genotype. This does **not** prove that the sample was callable at that position. Review alignment coverage and comparable-site QC; a zero-`N` alignment alone does not establish whole-genome callability.
 2. **SNP distances are conditional on reference and filtering.** They are differences across retained SNP columns, not genome-wide callable-base distances. Compare cohorts only when reference, calling, and filtering methods are compatible. No automatic transmission threshold is implemented.
 3. **Haploid alignment contract:** Explicit missing genotypes become `N`; unexpected diploid/heterozygous genotypes are rejected by the canonical converter. Diploid calling support should not be interpreted as validated end-to-end diploid phylogenetics.
 4. **Clade calls are provisional:** The nearest-control method requires suitable control representation and comparable sites. It does not exclude clades absent from the panel. Cohort `INFO/AF` filters may obscure minority-clade markers.
@@ -317,7 +317,7 @@ See `docs/SPEC.md`, `CHANGELOG.md`, and `validation/` for technical specificatio
 
 If you use this pipeline in your research, please cite:
 
-> Kwenda, S., Mwamba, T. M., Naicker, S., Maphanga, T. G., Nzimande, S. P., Jallow, S., & Govender, N. P. (2026). *FungiPhyloGen: A Nextflow pipeline for fungal genomic epidemiology* (v2.0.0). Zenodo. https://doi.org/10.5281/zenodo.18097753
+> Kwenda, S., Mwamba, T. M., Naicker, S., Maphanga, T. G., Nzimande, S. P., Jallow, S., & Govender, N. P. (2026). *FungiPhyloGen: A Nextflow pipeline for fungal genomic epidemiology* (v2.1.1). Zenodo. https://doi.org/10.5281/zenodo.18097753
 
 ### Software references
 

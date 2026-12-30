@@ -25,7 +25,7 @@ authors:
   - family-names: "Govender"
     given-names: "Nelesh P."
     orcid: "https://orcid.org/0000-0001-7869-9462"
-version: 2.0.0
+version: 2.1.1
 date-released: 2026-12-30
 license: MIT
 repository-code: "https://github.com/stanikae/FungiPhyloGen"
