@@ -102,7 +102,7 @@ workflow FUNGIPHYLOGEN {
     Filter Logic   : ${active_filter}
     Run AMR Report : ${params.run_amr} (C. auris ref map: ${params.amr_cauris_ref_version})
     Run De Novo    : ${params.run_denovo} (SPAdes mode: ${params.spades_mode})
-    Clade Controls : ${params.cauris_clade_controls ?: 'not provided (skipped)'}
+    Lineage Ctrls  : ${(params.lineage_controls ?: params.cauris_clade_controls) ?: 'not provided (skipped)'}
     Results Dir    : ${params.resultsDir}
     Config         : ${workflow.configFiles}
     =========================================
@@ -238,28 +238,25 @@ workflow FUNGIPHYLOGEN {
         }
     }
 
-    // 9. Optional provisional C. auris clade assignment
+    // 9. Optional provisional lineage / clade assignment (species-agnostic for haploid cohorts)
     def ch_clades_tsv     = channel.value([])
     def ch_clade_manifest = channel.value([])
-    if (params.filter_profile in cauris_profiles) {
-        if (params.cauris_clade_controls) {
-            CAURIS_CLADE_ASSIGN(
-                BCFTOOLS.out.snp_distances,
-                BCFTOOLS.out.snp_comparable_sites,
-                BCFTOOLS.out.snp_manifest,
-                file(params.cauris_clade_controls, checkIfExists: true),
-                file("${projectDir}/scripts/fpg_cauris_clades.py", checkIfExists: true),
-                params.filter_profile,
-                active_filter
-            )
-            ch_clades_tsv     = CAURIS_CLADE_ASSIGN.out.tsv
-            ch_clade_manifest = CAURIS_CLADE_ASSIGN.out.manifest
-            ch_versions = ch_versions.mix(CAURIS_CLADE_ASSIGN.out.versions)
-        } else {
-            log.warn "Skipping CAURIS_CLADE_ASSIGN: --cauris_clade_controls not provided."
-        }
-    } else if (params.cauris_clade_controls) {
-        log.warn "Ignoring --cauris_clade_controls because filter_profile '${params.filter_profile}' is not a C. auris profile."
+    def lineage_controls_file = params.lineage_controls ?: params.cauris_clade_controls
+    if (lineage_controls_file) {
+        CAURIS_CLADE_ASSIGN(
+            BCFTOOLS.out.snp_distances,
+            BCFTOOLS.out.snp_comparable_sites,
+            BCFTOOLS.out.snp_manifest,
+            file(lineage_controls_file, checkIfExists: true),
+            file("${projectDir}/scripts/fpg_cauris_clades.py", checkIfExists: true),
+            params.filter_profile,
+            active_filter
+        )
+        ch_clades_tsv     = CAURIS_CLADE_ASSIGN.out.tsv
+        ch_clade_manifest = CAURIS_CLADE_ASSIGN.out.manifest
+        ch_versions = ch_versions.mix(CAURIS_CLADE_ASSIGN.out.versions)
+    } else if (params.filter_profile in cauris_profiles) {
+        log.warn "Skipping CAURIS_CLADE_ASSIGN: --lineage_controls / --cauris_clade_controls not provided."
     }
 
     // 10. Optional de novo genome assembly
