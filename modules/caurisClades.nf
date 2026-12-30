@@ -31,6 +31,7 @@ process CAURIS_CLADE_ASSIGN {
         --manifest "${manifest}" \\
         --controls clade_controls.tsv \\
         --profile "${filter_profile}" \\
+        --min-comparable-fraction "${params.min_comparable_fraction}" \\
         --effective-filter '${escaped_filter}' \\
         --output-prefix "${params.prjName}_cauris_clades"
 

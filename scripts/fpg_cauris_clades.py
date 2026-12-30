@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import sys
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REFERENCE = "reference"
 ELIGIBLE_PROFILES = ("cauris", "cauris_small", "cauris_batch", "cauris_all")
 
@@ -69,8 +69,9 @@ def run(args: argparse.Namespace) -> None:
 
     with args.controls.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.reader(handle, delimiter="\t")
-        if next(reader, None) != ["matrix_id", "clade"]:
-            raise ValueError("control TSV header must be: matrix_id, clade (tab-separated)")
+        header = next(reader, None)
+        if header not in (["matrix_id", "clade"], ["matrix_id", "lineage"]):
+            raise ValueError("control TSV header must be: matrix_id, clade (or matrix_id, lineage) tab-separated")
         controls: dict[str, str] = {}
         for row in reader:
             if not row or all(not cell.strip() for cell in row):
@@ -196,8 +197,8 @@ def run(args: argparse.Namespace) -> None:
     if af_warning:
         limitations.append(
             "Cohort allele-frequency filtering (INFO/AF) is active and may remove "
-            "minority-clade markers in imbalanced cohorts; consider --filter_profile "
-            "cauris_all for multi-clade typing"
+            "minority-clade markers in imbalanced cohorts; consider a quality-only profile "
+            "(e.g. --filter_profile cauris_all or crypto_all) for multi-lineage typing"
         )
 
     audit = {
@@ -227,7 +228,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("distances", "comparable", "manifest", "controls"):
         parser.add_argument(f"--{name}", type=Path, required=True)
-    parser.add_argument("--profile", choices=ELIGIBLE_PROFILES, required=True)
+    parser.add_argument("--profile", required=True)
     parser.add_argument(
         "--output-prefix",
         type=Path,

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.1.1] - 2026-12-30
+
+### Added
+- **Species-Agnostic Lineage / Clade Assignment (`--lineage_controls`):** Generalized `CAURIS_CLADE_ASSIGN` to run on any haploid fungal species (including *Cryptococcus* molecular types such as VNI, VNII, and VNB) whenever `--lineage_controls` (or backwards-compatible `--cauris_clade_controls`) is supplied.
+- **Flexible Control TSV Header & Comparable-Site Threshold:** `scripts/fpg_cauris_clades.py` (v1.1.0) now accepts either `matrix_id\tclade` or `matrix_id\tlineage`, supports any `--profile`, and exposes `--min_comparable_fraction` (default: `1`) in Nextflow.
+
 All notable changes to FungiPhyloGen are documented here.
 
 ## [Unreleased]
